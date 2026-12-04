@@ -2,7 +2,7 @@ import "server-only";
 
 import { createElement } from "react";
 import { render } from "react-email";
-import type { BusinessAccount, Invoice, Order, OrderItem, Prisma } from "@prisma/client";
+import type { BusinessAccount, BusinessEventType, Invoice, Order, OrderItem, Prisma } from "@prisma/client";
 import { EmailDeliveryKind } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { calculateVat } from "@/lib/business-vat";
@@ -10,7 +10,12 @@ import { formatPrice } from "@/lib/format";
 import { BASE_URL } from "@/lib/routes";
 import { renderInvoicePdfBase64 } from "@/lib/business-invoice-pdf";
 import { recordBusinessEvent } from "@/lib/business-portal";
-import { deliverTransactionalEmail } from "@/lib/transactional-email";
+import {
+  deliverTransactionalEmail,
+  normalizeRecipientEmail,
+  retryTransactionalEmail,
+  type TransactionalEmailResult,
+} from "@/lib/transactional-email";
 import { merchantOrderNotificationRecipient } from "@/lib/merchant-order-notification";
 import { BusinessInvoiceEmail } from "@/emails/BusinessInvoiceEmail";
 import { getBusinessLifecycleEmailContent, substituteBusinessLifecycleTokens } from "@/lib/business-lifecycle-email-content";
@@ -227,7 +232,7 @@ async function sendInvoiceEmailTo(
   recipientName: string,
   companyName: string,
   downloadUrl: string
-): Promise<void> {
+): Promise<TransactionalEmailResult> {
   const vatLabel = invoice.vatRegime === "REVERSE_CHARGE" ? "BTW verlegd" : `BTW (${Number(invoice.vatRatePercent)}%)`;
   const invoiceDate = formatAmsterdamDate(invoice.createdAt);
   const tokens = { invoiceNumber: invoice.invoiceNumber, recipientName, companyName };
@@ -260,8 +265,8 @@ async function sendInvoiceEmailTo(
     `Download: ${downloadUrl}`,
   ].join("\n");
 
-  const result = await deliverTransactionalEmail({
-    idempotencyKey: `business-invoice:${invoice.id}:${recipientEmail.toLowerCase()}`,
+  return deliverTransactionalEmail({
+    idempotencyKey: businessInvoiceIdempotencyKey(invoice.id, recipientEmail),
     kind: EmailDeliveryKind.BUSINESS_INVOICE,
     recipientEmail,
     recipientName,
@@ -271,10 +276,41 @@ async function sendInvoiceEmailTo(
     html,
     text,
   });
-  if (!acceptedOrPending(result)) {
-    const message = result.status === "failed" ? result.error : `E-mail niet geaccepteerd (${result.status})`;
-    throw new Error(message);
+}
+
+function businessInvoiceIdempotencyKey(invoiceId: string, recipientEmail: string): string {
+  return `business-invoice:${invoiceId}:${normalizeRecipientEmail(recipientEmail)}`;
+}
+
+/**
+ * Describes why one send leg did not land, for an admin-facing timeline entry.
+ * A leg "did not land" when the promise rejected (e.g. the stored address
+ * failed validation before anything was logged) or the provider returned a
+ * non-accepted status (a bounce/suppression/rejection on that one recipient).
+ */
+function legFailureReason(settled: PromiseSettledResult<TransactionalEmailResult>): string | null {
+  if (settled.status === "rejected") {
+    return settled.reason instanceof Error ? settled.reason.message : String(settled.reason);
   }
+  const result = settled.value;
+  if (acceptedOrPending(result)) return null;
+  if (result.status === "failed") return `${result.code}: ${result.error}`;
+  return `provider gaf status "${result.status}"`;
+}
+
+/**
+ * During a reader-first rollout the freshly-deployed revision runs with
+ * RELEASE_EXPANDED_ENUM_WRITES unset/false: it knows the new INVOICE_SEND_FAILED
+ * value but must not persist it yet, because the still-serving (and
+ * rollback-target) revision cannot deserialize it. Until the flag flips to
+ * "true" we record the pre-existing INVOICE_GENERATION_FAILED instead - the
+ * event's summary already states it is a send failure, so the timeline stays
+ * readable and accurate in both windows. See DATABASE-ENVIRONMENTS.md.
+ */
+function invoiceSendFailedEventType(): BusinessEventType {
+  return process.env.RELEASE_EXPANDED_ENUM_WRITES === "true"
+    ? "INVOICE_SEND_FAILED"
+    : "INVOICE_GENERATION_FAILED";
 }
 
 /** Emails the same invoice PDF to both the business customer and Fedor. */
@@ -292,22 +328,112 @@ export async function generateAndSendBusinessInvoice(
   const customerDownloadUrl = createBusinessInvoiceDownloadUrl(order.id);
   const merchantDownloadUrl = `${BASE_URL}/api/admin/business-accounts/${businessAccount.id}/invoices/${invoice.id}`;
 
-  const results = await Promise.allSettled([
+  const [customerLeg, fedorLeg] = await Promise.allSettled([
     sendInvoiceEmailTo(invoice, businessAccount.email, businessAccount.contactName, businessAccount.companyName, customerDownloadUrl),
     sendInvoiceEmailTo(invoice, merchantOrderNotificationRecipient(), "Fedor", businessAccount.companyName, merchantDownloadUrl),
   ]);
-  const failures = results.filter((result): result is PromiseRejectedResult => result.status === "rejected");
-  if (failures.length > 0) {
-    console.error("One or more business invoice emails failed", failures.map((failure) => failure.reason));
+  const customerFailure = legFailureReason(customerLeg);
+  const fedorFailure = legFailureReason(fedorLeg);
+  const customerAccepted = customerFailure === null;
+  if (fedorFailure !== null) {
+    console.error(`Business invoice ${invoice.invoiceNumber} copy to Fedor was not accepted: ${fedorFailure}`);
   }
+
+  // The customer leg is the one that matters, and it is the one that quietly
+  // failed before: Fedor's address is on the sender's own domain and almost
+  // always delivers, while the customer's external address is where a
+  // bounce/suppression bites. So record what actually happened - never an
+  // unconditional "verstuurd naar klant en Fedor". A failed customer copy is
+  // NOT thrown: a Mollie webhook retry cannot fix a bounced address, and the
+  // invoice is already issued. It is surfaced here, in the timeline, and is
+  // recoverable on its own via resendBusinessInvoiceToCustomer.
+  await prisma.$transaction(async (tx) => {
+    if (customerAccepted) {
+      await recordBusinessEvent(tx, {
+        businessAccountId: businessAccount.id,
+        type: "INVOICE_SENT",
+        actorType: "SYSTEM",
+        actorName: "Systeem",
+        summary: fedorFailure === null
+          ? `Factuur ${invoice.invoiceNumber} verstuurd naar klant en Fedor`
+          : `Factuur ${invoice.invoiceNumber} verstuurd naar klant; interne kopie naar Fedor niet geaccepteerd`,
+      });
+    } else {
+      await recordBusinessEvent(tx, {
+        businessAccountId: businessAccount.id,
+        type: invoiceSendFailedEventType(),
+        actorType: "SYSTEM",
+        actorName: "Systeem",
+        summary: `Factuur ${invoice.invoiceNumber} kon NIET naar de klant (${businessAccount.email}) worden verstuurd: ${customerFailure}. Verstuur opnieuw via de bestelling of het Maillogboek.`,
+      });
+    }
+  });
+}
+
+/**
+ * Re-sends ONLY the customer's copy of an already-issued invoice - Fedor's
+ * internal copy is untouched. Reuses the existing delivery log: a leg that
+ * failed before is retried in place (so a transient provider error clears),
+ * while a copy already accepted is reported as such instead of sent twice. If
+ * the admin first corrected a wrong address on the account, the new address
+ * yields a fresh idempotency key and so a fresh send. Returns whether the
+ * customer copy is now accepted/pending, plus the human-readable reason when
+ * it is not.
+ */
+export async function resendBusinessInvoiceToCustomer(
+  orderId: string
+): Promise<{ accepted: boolean; recipientEmail: string; reason: string | null }> {
+  const invoice = await prisma.invoice.findUnique({
+    where: { orderId },
+    include: { businessAccount: true },
+  });
+  if (!invoice) {
+    throw new Error("Voor deze bestelling bestaat nog geen factuur. Genereer eerst de factuur.");
+  }
+  const businessAccount = invoice.businessAccount;
+  const recipientEmail = businessAccount.email;
+
+  const existing = await prisma.emailDeliveryLog.findUnique({
+    where: { idempotencyKey: businessInvoiceIdempotencyKey(invoice.id, recipientEmail) },
+  });
+
+  let result: TransactionalEmailResult;
+  if (existing && existing.status === "FAILED") {
+    result = await retryTransactionalEmail(existing.id);
+  } else if (existing) {
+    result = {
+      status: existing.status === "PENDING" ? "pending" : "duplicate",
+      logId: existing.id,
+      deliveryStatus: existing.status,
+    };
+  } else {
+    result = await sendInvoiceEmailTo(
+      invoice,
+      recipientEmail,
+      businessAccount.contactName,
+      businessAccount.companyName,
+      createBusinessInvoiceDownloadUrl(orderId)
+    );
+  }
+
+  const accepted = acceptedOrPending(result);
+  const reason = accepted
+    ? null
+    : result.status === "failed"
+      ? `${result.code}: ${result.error}`
+      : `provider gaf status "${result.status}"`;
 
   await prisma.$transaction(async (tx) => {
     await recordBusinessEvent(tx, {
       businessAccountId: businessAccount.id,
-      type: "INVOICE_SENT",
-      actorType: "SYSTEM",
-      actorName: "Systeem",
-      summary: `Factuur ${invoice.invoiceNumber} verstuurd naar klant en Fedor`,
+      type: accepted ? "INVOICE_SENT" : invoiceSendFailedEventType(),
+      actorType: "ADMIN",
+      actorName: "Admin",
+      summary: accepted
+        ? `Factuur ${invoice.invoiceNumber} opnieuw verstuurd naar klant (${recipientEmail})`
+        : `Factuur ${invoice.invoiceNumber} opnieuw versturen naar klant (${recipientEmail}) mislukte: ${reason}`,
     });
   });
+
+  return { accepted, recipientEmail, reason };
 }

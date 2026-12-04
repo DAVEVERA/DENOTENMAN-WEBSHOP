@@ -8,6 +8,7 @@ import { BusinessAccountSections } from "./BusinessAccountSections";
 import { BusinessInvitationButton } from "./BusinessInvitationButton";
 import { BusinessOrderListActions } from "./BusinessOrderListActions";
 import { BusinessOrderRegenerateInvoiceButton } from "./BusinessOrderRegenerateInvoiceButton";
+import { BusinessOrderResendInvoiceEmailButton } from "./BusinessOrderResendInvoiceEmailButton";
 import { RegenerateInvoicePdfButton } from "./RegenerateInvoicePdfButton";
 import { BusinessAccountStatusChip } from "../BusinessAccountStatusChip";
 import {
@@ -366,19 +367,25 @@ export default async function ZakelijkDetailPage({
                                     </Link>
                                   </div>
                                 ) : null}
-                                {(order.status === "PAID" || order.status === "FULFILLED") &&
-                                !businessAccount.invoices.some(
-                                  (invoice) => invoice.orderId === order.id,
-                                ) ? (
-                                  <div className="mt-2 rounded-card bg-red-50 px-3 py-2">
-                                    <p className="text-xs font-semibold text-red-700">
-                                      Geen factuur gevonden voor deze bestelling.
-                                    </p>
-                                    <BusinessOrderRegenerateInvoiceButton
+                                {order.status === "PAID" || order.status === "FULFILLED" ? (
+                                  !businessAccount.invoices.some(
+                                    (invoice) => invoice.orderId === order.id,
+                                  ) ? (
+                                    <div className="mt-2 rounded-card bg-red-50 px-3 py-2">
+                                      <p className="text-xs font-semibold text-red-700">
+                                        Geen factuur gevonden voor deze bestelling.
+                                      </p>
+                                      <BusinessOrderRegenerateInvoiceButton
+                                        businessAccountId={businessAccount.id}
+                                        orderId={order.id}
+                                      />
+                                    </div>
+                                  ) : (
+                                    <BusinessOrderResendInvoiceEmailButton
                                       businessAccountId={businessAccount.id}
                                       orderId={order.id}
                                     />
-                                  </div>
+                                  )
                                 ) : null}
                               </li>
                             ))}
