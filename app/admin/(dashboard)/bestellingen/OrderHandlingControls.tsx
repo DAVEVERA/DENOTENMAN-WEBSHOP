@@ -107,7 +107,7 @@ export function OrderHandlingControls({
   }
 
   return (
-    <div className="min-w-[16rem]">
+    <div className="min-w-0">
       <div className="flex flex-wrap items-center gap-1.5">
         <div role="group" aria-label="Afhandeling" className="inline-flex overflow-hidden rounded-button border border-border">
           <button

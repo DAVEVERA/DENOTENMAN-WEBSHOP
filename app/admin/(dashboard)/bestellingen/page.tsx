@@ -154,39 +154,41 @@ export default async function BestellingenPage({
       {orders.length === 0 ? (
         <p className="mt-6 text-body-sm text-muted">Geen bestellingen gevonden.</p>
       ) : (
-        <div className="mt-6 overflow-x-auto rounded-panel border border-border bg-surface">
-          <table className="w-full text-body-sm">
-            <thead>
-              <tr className="border-b border-border text-left text-muted">
-                <th className="px-4 py-3 font-heading">Bestelnummer</th>
-                <th className="px-4 py-3 font-heading">Klant</th>
-                <th className="px-4 py-3 font-heading">Status</th>
-                <th className="px-4 py-3 font-heading">Afhandeling</th>
-                <th className="px-4 py-3 font-heading">Datum</th>
-                <th className="px-4 py-3 font-heading">Trackingcode</th>
-                <th className="px-4 py-3 font-heading">Documenten</th>
-                <th className="px-4 py-3 text-right font-heading">Totaal</th>
-              </tr>
-            </thead>
-            <tbody>
-              {orders.map((order) => {
-                const customerOrderCount = order.isTest
-                  ? 0
-                  : getCustomerOrderCount(customerOrderCounts, order.contactEmail);
-                const customerOrderLabel = formatCustomerOrderCount(customerOrderCount);
-                return (
-                <tr key={order.id} className="border-b border-border last:border-0">
-                  <td className="px-4 py-3">
-                    <Link
-                      href={`/admin/bestellingen/${order.id}`}
-                      className="font-mono text-accent-hover underline underline-offset-4"
-                    >
-                      {publicOrderNumber(order)}
-                    </Link>
-                  </td>
-                  <td className="px-4 py-3">
+        <div className="mt-6 w-full rounded-panel border border-border bg-surface">
+          <div className="divide-y divide-border lg:hidden">
+            {orders.map((order) => {
+              const customerOrderCount = order.isTest
+                ? 0
+                : getCustomerOrderCount(customerOrderCounts, order.contactEmail);
+              const customerOrderLabel = formatCustomerOrderCount(customerOrderCount);
+              return (
+                <article key={order.id} className="space-y-3 p-4 text-body-sm">
+                  <div className="flex flex-wrap items-start justify-between gap-2">
+                    <div>
+                      <Link
+                        href={`/admin/bestellingen/${order.id}`}
+                        className="font-mono font-semibold text-accent-hover underline underline-offset-4"
+                      >
+                        {publicOrderNumber(order)}
+                      </Link>
+                      <div className="mt-0.5 text-xs text-muted">
+                        {formatAmsterdamDateTime(order.createdAt, "nl-NL", {
+                          day: "2-digit",
+                          month: "2-digit",
+                          year: "numeric",
+                          hour: "2-digit",
+                          minute: "2-digit",
+                        })}
+                      </div>
+                    </div>
+                    <div className="font-semibold text-text">
+                      {formatPrice(order.totalCents, "nl")}
+                    </div>
+                  </div>
+
+                  <div>
                     <div className="flex flex-wrap items-center gap-1.5">
-                      <span className="text-text">{order.contactName}</span>
+                      <span className="font-medium text-text">{order.contactName}</span>
                       {customerOrderLabel ? (
                         <span
                           className={cn(
@@ -200,10 +202,117 @@ export default async function BestellingenPage({
                         </span>
                       ) : null}
                     </div>
-                    <div className="text-muted">{order.contactEmail}</div>
+                    <div className="break-all text-xs text-muted">{order.contactEmail}</div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    <StatusBadge status={order.status} />
+                    <OrderRefundBadge totalCents={order.totalCents} refunds={order.refunds} />
+                    {order.isTest ? (
+                      <span className="rounded-full border border-violet-300 bg-violet-50 px-2 py-0.5 text-xs font-semibold text-violet-800">
+                        Test
+                      </span>
+                    ) : null}
+                  </div>
+
+                  {isHandleable(order) ? (
+                    <OrderHandlingControls
+                      orderId={order.id}
+                      status={order.status}
+                      isPickup={order.deliveryMethod === "PICKUP"}
+                      hasTrackingCode={Boolean(order.postnlTrackingCode?.trim())}
+                      processed={Boolean(order.processedAt)}
+                      ready={Boolean(order.readyForPickupAt)}
+                      processedNote={describeHandled(order.processedAt, order.processedByName, shortDateTime)}
+                      readyNote={describeHandled(order.readyForPickupAt, order.readyForPickupByName, shortDateTime)}
+                    />
+                  ) : null}
+
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                    {order.deliveryMethod === "SHIPPING" && order.postnlTrackingCode ? (
+                      <Link
+                        href={`/admin/bestellingen/${order.id}`}
+                        className="break-all font-mono text-xs text-text underline decoration-border-hover underline-offset-4"
+                      >
+                        {order.postnlTrackingCode}
+                      </Link>
+                    ) : null}
+                    {!order.isTest && (order.status === "PAID" || order.status === "FULFILLED") ? (
+                      <div className="flex flex-wrap gap-1.5">
+                        {order.deliveryMethod === "SHIPPING" ? (
+                          <OrderLabelButton
+                            orderId={order.id}
+                            hasLabel={Boolean(order.postnlLabelBase64)}
+                          />
+                        ) : null}
+                        <OrderPakbonButton orderId={order.id} />
+                      </div>
+                    ) : null}
+                  </div>
+                </article>
+              );
+            })}
+          </div>
+
+          <table className="hidden w-full table-fixed text-body-sm lg:table">
+            <colgroup>
+              <col className="w-[9%]" />
+              <col className="w-[19%]" />
+              <col className="w-[11%]" />
+              <col className="w-[24%]" />
+              <col className="w-[9%]" />
+              <col className="w-[11%]" />
+              <col className="w-[10%]" />
+              <col className="w-[7%]" />
+            </colgroup>
+            <thead>
+              <tr className="border-b border-border text-left text-muted">
+                <th className="px-2.5 py-3 font-heading xl:px-3.5">Bestelnr.</th>
+                <th className="px-2.5 py-3 font-heading xl:px-3.5">Klant</th>
+                <th className="px-2.5 py-3 font-heading xl:px-3.5">Status</th>
+                <th className="px-2.5 py-3 font-heading xl:px-3.5">Afhandeling</th>
+                <th className="px-2.5 py-3 font-heading xl:px-3.5">Datum</th>
+                <th className="px-2.5 py-3 font-heading xl:px-3.5">Trackingcode</th>
+                <th className="px-2.5 py-3 font-heading xl:px-3.5">Documenten</th>
+                <th className="px-2.5 py-3 text-right font-heading xl:px-3.5">Totaal</th>
+              </tr>
+            </thead>
+            <tbody>
+              {orders.map((order) => {
+                const customerOrderCount = order.isTest
+                  ? 0
+                  : getCustomerOrderCount(customerOrderCounts, order.contactEmail);
+                const customerOrderLabel = formatCustomerOrderCount(customerOrderCount);
+                return (
+                <tr key={order.id} className="border-b border-border align-top last:border-0">
+                  <td className="break-words px-2.5 py-3 xl:px-3.5">
+                    <Link
+                      href={`/admin/bestellingen/${order.id}`}
+                      className="font-mono text-accent-hover underline underline-offset-4"
+                    >
+                      {publicOrderNumber(order)}
+                    </Link>
                   </td>
-                  <td className="px-4 py-3">
-                    <div className="flex flex-wrap items-center gap-2">
+                  <td className="min-w-0 px-2.5 py-3 xl:px-3.5">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="break-words text-text">{order.contactName}</span>
+                      {customerOrderLabel ? (
+                        <span
+                          className={cn(
+                            "rounded-full border px-2 py-0.5 text-xs font-semibold",
+                            customerOrderCount > 1
+                              ? "border-emerald-300 bg-emerald-50 text-emerald-900"
+                              : "border-border bg-background text-muted"
+                          )}
+                        >
+                          {customerOrderLabel}
+                        </span>
+                      ) : null}
+                    </div>
+                    <div className="break-all text-xs text-muted">{order.contactEmail}</div>
+                  </td>
+                  <td className="px-2.5 py-3 xl:px-3.5">
+                    <div className="flex flex-wrap items-center gap-1.5">
                       <StatusBadge status={order.status} />
                       <OrderRefundBadge totalCents={order.totalCents} refunds={order.refunds} />
                       {order.isTest ? (
@@ -213,7 +322,7 @@ export default async function BestellingenPage({
                       ) : null}
                     </div>
                   </td>
-                  <td className="px-4 py-3">
+                  <td className="min-w-0 px-2.5 py-3 xl:px-3.5">
                     {isHandleable(order) ? (
                       <OrderHandlingControls
                         orderId={order.id}
@@ -229,16 +338,22 @@ export default async function BestellingenPage({
                       <span className="text-muted">—</span>
                     )}
                   </td>
-                  <td className="whitespace-nowrap px-4 py-3 text-muted">
-                    {formatAmsterdamDateTime(order.createdAt, "nl-NL", {
-                      day: "2-digit",
-                      month: "2-digit",
-                      year: "numeric",
-                      hour: "2-digit",
-                      minute: "2-digit",
-                    })}
+                  <td className="px-2.5 py-3 text-xs text-muted xl:px-3.5">
+                    <div>
+                      {formatAmsterdamDateTime(order.createdAt, "nl-NL", {
+                        day: "2-digit",
+                        month: "2-digit",
+                        year: "numeric",
+                      })}
+                    </div>
+                    <div>
+                      {formatAmsterdamDateTime(order.createdAt, "nl-NL", {
+                        hour: "2-digit",
+                        minute: "2-digit",
+                      })}
+                    </div>
                   </td>
-                  <td className="px-4 py-3">
+                  <td className="break-all px-2.5 py-3 text-xs xl:px-3.5">
                     {order.deliveryMethod === "SHIPPING" && order.postnlTrackingCode ? (
                       <Link
                         href={`/admin/bestellingen/${order.id}`}
@@ -250,7 +365,7 @@ export default async function BestellingenPage({
                       <span className="text-muted">—</span>
                     )}
                   </td>
-                  <td className="px-4 py-3">
+                  <td className="px-2.5 py-3 xl:px-3.5">
                     {!order.isTest && (order.status === "PAID" || order.status === "FULFILLED") ? (
                       <div className="flex flex-wrap gap-1.5">
                         {order.deliveryMethod === "SHIPPING" ? (
@@ -265,7 +380,7 @@ export default async function BestellingenPage({
                       <span className="text-muted">—</span>
                     )}
                   </td>
-                  <td className="px-4 py-3 text-right font-semibold text-text">
+                  <td className="whitespace-nowrap px-2.5 py-3 text-right font-semibold text-text xl:px-3.5">
                     {formatPrice(order.totalCents, "nl")}
                   </td>
                 </tr>
