@@ -3,6 +3,7 @@ import type { NextRequest } from "next/server";
 import { OrderStatus } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { getAdminSession } from "@/lib/admin-api-auth";
+import { recordAudit } from "@/lib/admin-audit";
 import { isSameOriginMutation } from "@/lib/admin-request-security";
 import { can } from "@/lib/roles";
 import {
@@ -11,6 +12,7 @@ import {
   queueAftersalesEvent,
 } from "@/lib/aftersales/service";
 import { aftersalesTriggerForOrderTransition } from "@/lib/aftersales/events";
+import { sendOrderCancellationEmail } from "@/lib/aftersales/cancellation-service";
 import {
   allowsPostnlForDeliveryMethod,
   isAllowedAdminOrderTransition,
@@ -56,7 +58,12 @@ export async function PATCH(
   }
 
   const candidate = body as PatchBody;
-  const data: { postnlTrackingCode?: string | null; status?: OrderStatus } = {};
+  const data: {
+    postnlTrackingCode?: string | null;
+    status?: OrderStatus;
+    processedAt?: Date;
+    processedByName?: string;
+  } = {};
 
   if (candidate.postnlTrackingCode !== undefined) {
     if (candidate.postnlTrackingCode !== null && typeof candidate.postnlTrackingCode !== "string") {
@@ -137,6 +144,11 @@ export async function PATCH(
     }
   }
 
+  if (data.status === "FULFILLED" && !existing.processedAt) {
+    data.processedAt = new Date();
+    data.processedByName = admin.name;
+  }
+
   const trigger = data.status
     ? aftersalesTriggerForOrderTransition(
         existing.status,
@@ -160,6 +172,25 @@ export async function PATCH(
           ? await queueAftersalesEvent(transaction, id, trigger, prepared)
           : null;
       const updated = await transaction.order.findUniqueOrThrow({ where: { id } });
+      await recordAudit(
+        transaction,
+        admin,
+        "Order",
+        id,
+        "UPDATE",
+        {
+          status: existing.status,
+          postnlTrackingCode: existing.postnlTrackingCode,
+          processedAt: existing.processedAt,
+          processedByName: existing.processedByName,
+        },
+        {
+          status: updated.status,
+          postnlTrackingCode: updated.postnlTrackingCode,
+          processedAt: updated.processedAt,
+          processedByName: updated.processedByName,
+        }
+      );
       return { queued, updated };
     });
 
@@ -180,6 +211,23 @@ export async function PATCH(
         );
         aftersalesStatus = result.status;
       }
+    }
+
+    if (data.status === "CANCELLED" && existing.status !== "CANCELLED" && !existing.isTest) {
+      const orderItems = await prisma.orderItem.findMany({
+        where: { orderId: transition.updated.id },
+        select: { productName: true, quantity: true },
+      });
+      const cancelResult = await sendOrderCancellationEmail({
+        kind: "full",
+        order: transition.updated,
+        refundAmountCents: null,
+        cancelledItems: orderItems.map((item) => ({
+          name: item.productName,
+          quantity: item.quantity,
+        })),
+      });
+      aftersalesStatus = cancelResult.status;
     }
 
     return NextResponse.json({ order: transition.updated, aftersalesStatus });

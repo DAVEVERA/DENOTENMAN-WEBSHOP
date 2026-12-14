@@ -118,6 +118,7 @@ export const productCategoryInputSchema = z.object({
   categoryId: z.string().cuid(),
   isPrimary: z.boolean(),
   sortOrder: z.number().int().nonnegative(),
+  prioritizePosition: z.boolean().optional(),
 });
 
 export const productVariantInputSchema = z

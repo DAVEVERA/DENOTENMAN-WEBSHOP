@@ -30,9 +30,16 @@ import {
 import {
   defaultCatalogSort,
   normalizeCatalogSort,
+  resolveProductCategorySortOrder,
   sortCatalogCandidates,
+  sortCategoryProducts,
   type CatalogSort,
 } from "@/lib/catalog-sort";
+import {
+  VARIANT_ORDER_ATTRIBUTE_KEY,
+  parseVariantOrder,
+  sortProductVariants,
+} from "@/lib/variant-order";
 import {
   HOME_CATEGORY_ENTRANCES,
   type HomeCategoryEntranceSlug,
@@ -42,7 +49,7 @@ import {
   HOME_NUT_PRODUCT_SKUS,
 } from "@/lib/home-featured-products";
 import { Prisma } from "@prisma/client";
-import { rankTypoMatches } from "@/lib/catalog-fuzzy";
+import { expandSearchQuery, rankTypoMatches } from "@/lib/catalog-fuzzy";
 import type {
   Category,
   CategoryTranslation,
@@ -421,11 +428,17 @@ function toProductImageDto(image: ProductImageWithVariants): ProductImageDto {
   };
 }
 
+const variantOrderAttributeInclude = {
+  where: { key: VARIANT_ORDER_ATTRIBUTE_KEY },
+  select: { key: true, value: true },
+} satisfies Prisma.Product$attributesArgs;
+
 function toProductSummaryDto(
   product: Product & {
     translations: ProductTranslation[];
     images: ProductImageWithVariants[];
     variants: (ProductVariant & { translations: VariantTranslation[] })[];
+    attributes?: { key: string; value: string }[];
     productCategories: (ProductCategory & {
       category: Category & { translations: CategoryTranslation[] };
     })[];
@@ -438,9 +451,13 @@ function toProductSummaryDto(
     return undefined;
   }
 
-  const variants = product.variants
-    .filter((variant) => variant.isActive)
-    .map((variant) => toProductVariantDto(variant, locale));
+  const variantOrder = parseVariantOrder(
+    product.attributes?.find((attribute) => attribute.key === VARIANT_ORDER_ATTRIBUTE_KEY)?.value
+  );
+  const variants = sortProductVariants(
+    product.variants.filter((variant) => variant.isActive),
+    variantOrder
+  ).map((variant) => toProductVariantDto(variant, locale));
   const displayPrice = resolveProductDisplayPrice(
     product.basePriceCents,
     product.salePriceCents,
@@ -537,6 +554,7 @@ function toProductAttributesDto(
   const localizedPattern = /\.(?:nl|en|fr)$/;
 
   return attributes
+    .filter((attr) => attr.key !== VARIANT_ORDER_ATTRIBUTE_KEY)
     .map((attr) => {
       const key = attr.key;
       const isNonLocalized = nonLocalizedKeys.has(key) || key.startsWith("nutrition.");
@@ -630,7 +648,7 @@ const getCachedProductBySlug = withCatalogCache(
     include: {
       translations: true,
       images: productImageVariantInclude,
-      variants: { include: { translations: true } },
+      variants: { include: { translations: true }, orderBy: [{ sku: "asc" }, { id: "asc" }] },
       attributes: true,
       recommendations: { orderBy: { sortOrder: "asc" }, select: { targetProductId: true } },
       productCategories: {
@@ -657,7 +675,8 @@ const getCachedProductBySlug = withCatalogCache(
     include: {
       translations: true,
       images: productImageVariantInclude,
-      variants: { where: { isActive: true }, include: { translations: true } },
+      variants: { where: { isActive: true }, include: { translations: true }, orderBy: [{ sku: "asc" }, { id: "asc" }] },
+      attributes: variantOrderAttributeInclude,
       productCategories: {
         include: { category: { include: { translations: true } } },
         orderBy: [{ isPrimary: "desc" }, { sortOrder: "asc" }, { category: { sortOrder: "asc" } }],
@@ -709,7 +728,7 @@ const getCachedProductBySlug = withCatalogCache(
       name: candidate.name,
       shortDescription: candidate.shortDescription,
       image: candidate.images.find((image) => image.isPrimary) ?? candidate.images[0] ?? null,
-      variant: [...candidate.variants].sort((left, right) => left.weightGrams - right.weightGrams)[0] ?? null,
+      variant: candidate.variants[0] ?? null,
     }));
 
   const attributes = toProductAttributesDto(product.attributes, locale);
@@ -774,7 +793,13 @@ const getCachedCategory = withCatalogCache(
   });
   const categoryIds = collectDescendantCategoryIds(category.id, categoryGraph);
   const productWhere: Prisma.ProductWhereInput = isKiloknallerCategory(category.slug)
-    ? kiloknallerProductWhere
+    ? {
+        isActive: true,
+        OR: [
+          kiloknallerProductWhere,
+          { productCategories: { some: { categoryId: { in: categoryIds } } } },
+        ],
+      }
     : {
         isActive: true,
         productCategories: { some: { categoryId: { in: categoryIds } } },
@@ -784,7 +809,8 @@ const getCachedCategory = withCatalogCache(
     include: {
       translations: true,
       images: productImageVariantInclude,
-      variants: { include: { translations: true } },
+      variants: { include: { translations: true }, orderBy: [{ sku: "asc" }, { id: "asc" }] },
+      attributes: variantOrderAttributeInclude,
       productCategories: {
         include: { category: { include: { translations: true } } },
         orderBy: [
@@ -797,13 +823,23 @@ const getCachedCategory = withCatalogCache(
     orderBy: { slug: "asc" },
   });
 
-  const products = await withProductPromotions(
-    categoryProducts
-      .map((product) => toProductSummaryDto(product, locale))
-      .filter((product): product is ProductSummaryDto => product !== undefined)
-      .sort((left, right) => left.name.localeCompare(right.name, locale)),
-    locale,
+  const sortedCategoryProducts = sortCategoryProducts(
+    categoryProducts.flatMap((product) => {
+      const summary = toProductSummaryDto(product, locale);
+      if (!summary) return [];
+      return [{
+        product: summary,
+        sortOrder: resolveProductCategorySortOrder(
+          product.productCategories,
+          category.id,
+          categoryIds
+        ),
+      }];
+    }),
+    locale
   );
+
+  const products = await withProductPromotions(sortedCategoryProducts, locale);
 
   return {
     ...dto,
@@ -937,7 +973,7 @@ const getCachedCatalogProducts = withCatalogCache(
             slug: { in: requestedCategorySlugs },
             category: { isActive: true },
           },
-          select: { categoryId: true },
+          select: { categoryId: true, category: { select: { slug: true } } },
         })
       : Promise.resolve([]),
     prisma.productVariant.findMany({
@@ -953,23 +989,34 @@ const getCachedCatalogProducts = withCatalogCache(
   const conditions: Prisma.ProductWhereInput[] = [];
 
   if (query) {
+    const expandedTerms = expandSearchQuery(query);
     conditions.push({
       translations: {
         some: {
           locale: { in: locale === defaultLocale ? [locale] : [locale, defaultLocale] },
-          name: { contains: query, mode: "insensitive" },
+          OR: expandedTerms.map((term) => ({
+            name: { contains: term, mode: "insensitive" },
+          })),
         },
       },
     });
   }
   if (requestedCategorySlugs.length > 0) {
-    conditions.push({
+    const includesKiloknallers = selectedCategories.some((selected) =>
+      isKiloknallerCategory(selected.category.slug)
+    );
+    const categoryLinkCondition: Prisma.ProductWhereInput = {
       productCategories: {
         some: {
           categoryId: selectedCategoryIds.length > 0 ? { in: selectedCategoryIds } : { in: [] },
         },
       },
-    });
+    };
+    conditions.push(
+      includesKiloknallers
+        ? { OR: [kiloknallerProductWhere, categoryLinkCondition] }
+        : categoryLinkCondition
+    );
   }
   if (preparations.length > 0 || saltings.length > 0 || coatings.length > 0) {
     conditions.push({
@@ -1013,8 +1060,9 @@ const getCachedCatalogProducts = withCatalogCache(
         { sortOrder: "asc" as const },
         { category: { sortOrder: "asc" as const } },
       ],
-      take: 1,
       select: {
+        categoryId: true,
+        sortOrder: true,
         category: {
           select: {
             translations: {
@@ -1114,6 +1162,14 @@ const getCachedCatalogProducts = withCatalogCache(
         : null,
     };
 
+    const categorySortOrder = selectedCategoryIds.length > 0
+      ? resolveProductCategorySortOrder(
+          product.productCategories,
+          selectedCategories.length === 1 ? selectedCategories[0].categoryId : null,
+          selectedCategoryIds
+        )
+      : null;
+
     return [{
       product: catalogProduct,
       id: catalogProduct.id,
@@ -1121,6 +1177,7 @@ const getCachedCatalogProducts = withCatalogCache(
       priceCents: catalogProduct.basePriceCents,
       soldQuantity: soldQuantities.get(product.id) ?? 0,
       viewCount: viewCounts.get(product.id) ?? 0,
+      sortOrder: categorySortOrder,
     }];
   });
 
@@ -1176,7 +1233,8 @@ const getCachedProductSummaryById = withCatalogCache(
     include: {
       translations: true,
       images: productImageVariantInclude,
-      variants: { where: { isActive: true }, include: { translations: true } },
+      variants: { where: { isActive: true }, include: { translations: true }, orderBy: [{ sku: "asc" }, { id: "asc" }] },
+      attributes: variantOrderAttributeInclude,
       productCategories: {
         include: { category: { include: { translations: true } } },
         orderBy: [
@@ -1329,7 +1387,9 @@ const getCachedHomeLandingProducts = withCatalogCache(
                   where: { locale: { in: translationLocales } },
                 },
               },
+              orderBy: [{ sku: "asc" }, { id: "asc" }],
             },
+            attributes: variantOrderAttributeInclude,
             productCategories: {
               include: {
                 category: {
@@ -1405,25 +1465,33 @@ const getCachedFilteredProducts = withCatalogCache(
     const filters: ProductAttributeFilter[] = filtersJson ? JSON.parse(filtersJson) : [];
 
   let categoryFilter: Prisma.ProductWhereInput = {};
+  let selectedCategoryId: string | null = null;
+  let scopedCategoryIds: string[] = [];
   if (categorySlug !== "all") {
     const selectedCategory = await prisma.categoryTranslation.findUnique({
       where: { locale_slug: { locale, slug: categorySlug } },
       select: { category: { select: { id: true, slug: true, type: true } } },
     });
     if (!selectedCategory?.category) return [];
+    selectedCategoryId = selectedCategory.category.id;
+    const categoryGraph = await prisma.category.findMany({
+      where: { isActive: true },
+      select: { id: true, parentId: true },
+    });
+    scopedCategoryIds = collectDescendantCategoryIds(
+      selectedCategory.category.id,
+      categoryGraph
+    );
     if (isKiloknallerCategory(selectedCategory.category.slug)) {
-      categoryFilter = kiloknallerProductWhere;
-    } else {
-      const categoryGraph = await prisma.category.findMany({
-        where: { isActive: true },
-        select: { id: true, parentId: true },
-      });
-      const categoryIds = collectDescendantCategoryIds(
-        selectedCategory.category.id,
-        categoryGraph
-      );
       categoryFilter = {
-        productCategories: { some: { categoryId: { in: categoryIds } } },
+        OR: [
+          kiloknallerProductWhere,
+          { productCategories: { some: { categoryId: { in: scopedCategoryIds } } } },
+        ],
+      };
+    } else {
+      categoryFilter = {
+        productCategories: { some: { categoryId: { in: scopedCategoryIds } } },
       };
     }
   }
@@ -1443,7 +1511,8 @@ const getCachedFilteredProducts = withCatalogCache(
     include: {
       translations: true,
       images: productImageVariantInclude,
-      variants: { include: { translations: true } },
+      variants: { include: { translations: true }, orderBy: [{ sku: "asc" }, { id: "asc" }] },
+      attributes: variantOrderAttributeInclude,
       productCategories: {
         include: { category: { include: { translations: true } } },
         orderBy: [{ isPrimary: "desc" }, { sortOrder: "asc" }, { category: { sortOrder: "asc" } }],
@@ -1453,13 +1522,28 @@ const getCachedFilteredProducts = withCatalogCache(
     skip: offset,
   });
 
-  return withProductPromotions(
-    products
-      .map((product) => toProductSummaryDto(product, locale))
-      .filter((product): product is ProductSummaryDto => product !== undefined)
-      .sort((a, b) => Number(b.isActive) - Number(a.isActive)),
-    locale,
-  );
+  const sortedProducts = selectedCategoryId
+    ? sortCategoryProducts(
+        products.flatMap((product) => {
+          const summary = toProductSummaryDto(product, locale);
+          if (!summary) return [];
+          return [{
+            product: summary,
+            sortOrder: resolveProductCategorySortOrder(
+              product.productCategories,
+              selectedCategoryId,
+              scopedCategoryIds
+            ),
+          }];
+        }),
+        locale
+      )
+    : products
+        .map((product) => toProductSummaryDto(product, locale))
+        .filter((product): product is ProductSummaryDto => product !== undefined)
+        .sort((a, b) => Number(b.isActive) - Number(a.isActive));
+
+  return withProductPromotions(sortedProducts, locale);
   },
   ["catalog-filtered-products-v1"],
   [CATALOG_CACHE_TAG, CATALOG_PRODUCTS_TAG, CATALOG_CATEGORIES_TAG]

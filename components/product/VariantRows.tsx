@@ -59,9 +59,7 @@ export function VariantRows({
   outOfStockLabel: string;
   ariaLabel: string;
 }) {
-  const sortedVariants = [...variants].sort(
-    (left, right) => left.weightGrams - right.weightGrams
-  );
+  const orderedVariants = variants;
 
   function handleArrowKey(
     event: KeyboardEvent<HTMLButtonElement>,
@@ -74,8 +72,8 @@ export function VariantRows({
     event.preventDefault();
     const radioGroup = event.currentTarget.closest('[role="radiogroup"]');
     const direction = event.key === "ArrowDown" || event.key === "ArrowRight" ? 1 : -1;
-    const nextIndex = (index + direction + sortedVariants.length) % sortedVariants.length;
-    const nextVariant = sortedVariants[nextIndex];
+    const nextIndex = (index + direction + orderedVariants.length) % orderedVariants.length;
+    const nextVariant = orderedVariants[nextIndex];
     onSelect(nextVariant.id);
     window.requestAnimationFrame(() => {
       radioGroup
@@ -86,7 +84,7 @@ export function VariantRows({
 
   return (
     <div role="radiogroup" aria-label={ariaLabel} className="space-y-3">
-      {sortedVariants.map((variant, index) => {
+      {orderedVariants.map((variant, index) => {
         const isSelected = variant.id === selectedId;
         const isAvailable = variant.stock > 0;
         const pricePerBaseUnit =
@@ -113,7 +111,7 @@ export function VariantRows({
             )}
           >
             <span className="flex h-14 w-14 items-center justify-center sm:h-16 sm:w-16">
-              {getIcon(index, sortedVariants.length, unit)}
+              {getIcon(index, orderedVariants.length, unit)}
             </span>
 
             <span className="min-w-0">

@@ -48,7 +48,10 @@ test("Google Fonts load with a stylesheet link and an Outlook fallback; web-safe
   assert.match(html, /<link href="https:\/\/fonts\.googleapis\.com\/css2\?family=Montserrat:wght@400;700&amp;family=Dosis:wght@400;700&amp;display=swap" rel="stylesheet">/u);
   assert.match(html, /<!--\[if mso\]>/u);
   assert.match(html, /<h1 style="margin:0 0 12px;font-family:Dosis/u, "headings use the heading font");
-  assert.doesNotMatch(renderNewsletterEmail(doc([createNewsletterBlock("heading")]), meta), /fonts\.googleapis/u);
+  assert.doesNotMatch(
+    renderNewsletterEmail(doc([createNewsletterBlock("heading")], { font: "arial", headingFont: null }), meta),
+    /fonts\.googleapis/u,
+  );
 });
 
 test("spacing snaps to the grid", () => {

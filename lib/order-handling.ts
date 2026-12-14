@@ -31,6 +31,27 @@ export function isHandleable(order: Pick<HandlingOrder, "status" | "isTest">): b
   return !order.isTest && (order.status === "PAID" || order.status === "FULFILLED");
 }
 
+export type ShippedFromListCheck =
+  | { allowed: true }
+  | {
+      allowed: false;
+      reason: "TEST_ORDER" | "ALREADY_FULFILLED" | "INVALID_STATUS" | "TRACKING_REQUIRED";
+    };
+
+export function canMarkShippedFromList(
+  order: Pick<HandlingOrder, "status" | "isTest" | "deliveryMethod"> & {
+    postnlTrackingCode: string | null;
+  }
+): ShippedFromListCheck {
+  if (order.isTest) return { allowed: false, reason: "TEST_ORDER" };
+  if (order.status === "FULFILLED") return { allowed: false, reason: "ALREADY_FULFILLED" };
+  if (order.status !== "PAID") return { allowed: false, reason: "INVALID_STATUS" };
+  if (order.deliveryMethod === "SHIPPING" && !order.postnlTrackingCode?.trim()) {
+    return { allowed: false, reason: "TRACKING_REQUIRED" };
+  }
+  return { allowed: true };
+}
+
 export function applyHandling(order: HandlingOrder, input: HandlingInput, adminName: string, now: Date): HandlingResult {
   if (input.processed === undefined && input.readyForPickup === undefined) return { ok: false, error: "NO_FIELDS" };
   if (!isHandleable(order)) return { ok: false, error: "NOT_HANDLEABLE" };

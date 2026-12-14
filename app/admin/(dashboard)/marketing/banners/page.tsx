@@ -2,7 +2,10 @@ import Link from "next/link";
 import { prisma } from "@/lib/prisma";
 import { formatDate } from "@/lib/format";
 import { publicImageUrl } from "@/lib/storage";
+import { normalizeCategoryTargetSlug } from "@/lib/marketing/banner-placement";
 import { BannerRowActions } from "./BannerRowActions";
+
+export const dynamic = "force-dynamic";
 
 const PLACEMENT_LABELS: Record<string, string> = {
   HOMEPAGE: "Homepage",
@@ -23,9 +26,20 @@ function resolveImageSrc(imageUrl: string): string {
 }
 
 export default async function MarketingBannersPage() {
-  const banners = await prisma.marketingBanner.findMany({
-    orderBy: [{ sortOrder: "asc" }, { createdAt: "desc" }],
-  });
+  const [banners, categories] = await Promise.all([
+    prisma.marketingBanner.findMany({
+      orderBy: [{ sortOrder: "asc" }, { createdAt: "desc" }],
+    }),
+    prisma.category.findMany({
+      select: {
+        slug: true,
+        translations: { where: { locale: "nl" }, select: { name: true }, take: 1 },
+      },
+    }),
+  ]);
+  const categoryNameBySlug = new Map(
+    categories.map((cat) => [cat.slug, cat.translations[0]?.name ?? cat.slug])
+  );
 
   return (
     <div>
@@ -81,7 +95,17 @@ export default async function MarketingBannersPage() {
                   </p>
                 </td>
                 <td className="px-4 py-3 text-muted">
-                  {PLACEMENT_LABELS[banner.placement] ?? banner.placement}{banner.targetPath ? <span className="block text-xs">{banner.targetPath}</span> : null}
+                  {PLACEMENT_LABELS[banner.placement] ?? banner.placement}
+                  {banner.placement === "CATEGORY" ? (
+                    <span className="block text-xs">
+                      {banner.targetPath
+                        ? categoryNameBySlug.get(normalizeCategoryTargetSlug(banner.targetPath) ?? "") ??
+                          banner.targetPath
+                        : "Alle categorieën"}
+                    </span>
+                  ) : banner.targetPath ? (
+                    <span className="block text-xs">{banner.targetPath}</span>
+                  ) : null}
                 </td>
                 <td className="px-4 py-3">
                   <span

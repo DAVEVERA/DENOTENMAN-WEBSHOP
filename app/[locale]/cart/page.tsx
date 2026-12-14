@@ -2,8 +2,13 @@ import { cookies } from "next/headers";
 import { notFound } from "next/navigation";
 import { isLocale } from "@/lib/i18n";
 import { Container } from "@/components/ui/Container";
-import { CartPanel } from "@/components/cart/CartPanel";
+import {
+  CartPanel,
+  DEFAULT_EMPTY_CART_CATEGORIES,
+} from "@/components/cart/CartPanel";
 import { COUNTRY_PREFERENCE_COOKIE, parseCountryPreference } from "@/lib/country-preference";
+import { findCategoryByCanonicalSlug } from "@/lib/categoryGroups";
+import { getCategoryNavigation } from "@/lib/queries";
 import { getShippingPolicy } from "@/lib/shipping";
 import nl from "@/dictionaries/nl.json";
 import en from "@/dictionaries/en.json";
@@ -23,9 +28,16 @@ export default async function CartPage({
   }
 
   const dictionary = dictionaries[locale];
-  const cookieStore = await cookies();
+  const [cookieStore, navigation] = await Promise.all([
+    cookies(),
+    getCategoryNavigation(locale),
+  ]);
   const country = parseCountryPreference(cookieStore.get(COUNTRY_PREFERENCE_COOKIE)?.value) ?? "NL";
   const freeShippingThresholdCents = getShippingPolicy(country).freeShippingThresholdCents;
+  const emptyCategories = DEFAULT_EMPTY_CART_CATEGORIES[locale].map((item) => {
+    const matched = findCategoryByCanonicalSlug(navigation.categories, item.canonicalSlug);
+    return matched ? { ...item, slug: matched.slug } : item;
+  });
 
   return (
     <Container className="py-10">
@@ -35,8 +47,11 @@ export default async function CartPage({
           locale={locale}
           freeShippingThresholdCents={freeShippingThresholdCents}
           country={country}
+          emptyCategories={emptyCategories}
           labels={{
             empty: dictionary.cart.empty,
+            emptyCta: dictionary.cart.emptyCta,
+            emptyCategoriesHeading: dictionary.cart.emptyCategoriesHeading,
             total: dictionary.cart.total,
             checkout: dictionary.cart.checkout,
             remove: dictionary.cart.remove,

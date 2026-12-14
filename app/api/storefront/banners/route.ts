@@ -1,9 +1,13 @@
 import { unstable_cache } from "next/cache";
 import { prisma } from "@/lib/prisma";
 import { publicImageUrl } from "@/lib/storage";
-import { bannerMatchesPath } from "@/lib/marketing/banner-placement";
+import {
+  bannerMatchesPath,
+  extractCategorySlugFromPath,
+} from "@/lib/marketing/banner-placement";
 import {
   CATALOG_CACHE_REVALIDATE_SECONDS,
+  CATALOG_CATEGORIES_TAG,
   STOREFRONT_BANNERS_TAG,
 } from "@/lib/catalog-cache";
 
@@ -80,18 +84,69 @@ async function getPublishedBanners(): Promise<CachedBannerRecord[]> {
   }
 }
 
+async function loadCategorySlugGroups(): Promise<Record<string, string[]>> {
+  const categories = await prisma.category.findMany({
+    select: {
+      slug: true,
+      translations: { select: { slug: true } },
+    },
+  });
+  const bySlug: Record<string, string[]> = {};
+  for (const category of categories) {
+    const group = Array.from(
+      new Set([category.slug, ...category.translations.map((t) => t.slug)].filter(Boolean))
+    );
+    for (const slug of group) {
+      bySlug[slug] = group;
+    }
+  }
+  return bySlug;
+}
+
+const getCachedCategorySlugGroups = unstable_cache(
+  loadCategorySlugGroups,
+  ["storefront-banner-category-slugs-v1"],
+  {
+    revalidate: CATALOG_CACHE_REVALIDATE_SECONDS,
+    tags: [CATALOG_CATEGORIES_TAG],
+  }
+);
+
+async function getCategorySlugGroups(): Promise<Record<string, string[]>> {
+  try {
+    return await getCachedCategorySlugGroups();
+  } catch (error) {
+    if (error instanceof Error && error.message.includes("incrementalCache missing")) {
+      return loadCategorySlugGroups();
+    }
+    throw error;
+  }
+}
+
 export async function GET(request: Request) {
   const pathname = new URL(request.url).searchParams.get("path") ?? "";
   if (!/^\/(nl|en|fr)(?:\/[^?#]*)?$/u.test(pathname) || pathname.length > 500) {
     return Response.json({ error: "INVALID_PATH" }, { status: 400 });
   }
   const nowMs = Date.now();
-  const banners = await getPublishedBanners();
+  const categorySlug = extractCategorySlugFromPath(pathname);
+  const [banners, categorySlugGroups] = await Promise.all([
+    getPublishedBanners(),
+    categorySlug ? getCategorySlugGroups() : Promise.resolve<Record<string, string[]>>({}),
+  ]);
+  const matchingCategorySlugs = categorySlug
+    ? new Set(categorySlugGroups[categorySlug] ?? [categorySlug])
+    : undefined;
   const matching = banners
     .filter((banner) => {
       if (banner.startsAt && Date.parse(banner.startsAt) > nowMs) return false;
       if (banner.endsAt && Date.parse(banner.endsAt) < nowMs) return false;
-      return bannerMatchesPath(banner.placement, banner.targetPath, pathname);
+      return bannerMatchesPath(
+        banner.placement,
+        banner.targetPath,
+        pathname,
+        matchingCategorySlugs
+      );
     })
     .map((banner) => ({
       id: banner.id,

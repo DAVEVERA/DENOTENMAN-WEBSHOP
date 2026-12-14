@@ -12,7 +12,10 @@ import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type nl from "@/dictionaries/nl.json";
-import type { NavigationCategoryDto } from "@/lib/categoryGroups";
+import {
+  resolveKiloknallersNavCategory,
+  type NavigationCategoryDto,
+} from "@/lib/categoryGroups";
 import { cn } from "@/lib/cn";
 import type { Locale } from "@/lib/i18n";
 import {
@@ -222,6 +225,7 @@ export function CompactHeader({
     categories,
     locale,
   );
+  const kiloknallersCategory = resolveKiloknallersNavCategory(categories, promotional);
   const firstCategory = primaryCategories[0];
   const firstColumns = splitColumns(firstCategory?.children ?? [], 2);
 
@@ -522,16 +526,15 @@ export function CompactHeader({
               </li>
             ) : null}
 
-            {promotional ? (
-              <li className="ml-0.5">
-                <NativeCategoryLink
-                  href={categoryPath(locale, promotional.slug)}
-                  className="inline-flex min-h-10 items-center rounded-full bg-accent px-3 font-heading text-[0.8rem] font-extrabold text-contrast shadow-button transition-transform hover:-translate-y-0.5"
-                >
-                  {promotional.name}
-                </NativeCategoryLink>
-              </li>
-            ) : null}
+            <li className="ml-0.5">
+              <NativeCategoryLink
+                href={categoryPath(locale, kiloknallersCategory.slug)}
+                onClick={closePanels}
+                className="inline-flex min-h-10 items-center rounded-full bg-accent px-3 font-heading text-[0.8rem] font-extrabold text-contrast shadow-button transition-transform hover:-translate-y-0.5"
+              >
+                {kiloknallersCategory.name}
+              </NativeCategoryLink>
+            </li>
           </ul>
         </nav>
 
@@ -609,6 +612,14 @@ export function CompactHeader({
             className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain px-5 pb-[max(2.5rem,env(safe-area-inset-bottom))]"
             aria-label={dictionary.nav.categories}
           >
+            <NativeCategoryLink
+              href={categoryPath(locale, kiloknallersCategory.slug)}
+              onClick={closeMobile}
+              className="mt-4 mb-2 flex min-h-14 items-center justify-center rounded-full bg-accent px-5 font-heading text-xl font-extrabold text-contrast shadow-button"
+            >
+              {kiloknallersCategory.name}
+            </NativeCategoryLink>
+
             <ul className="divide-y divide-border">
               {primaryCategories.map((category) => {
                 const hasChildren = category.children.length > 0;
@@ -688,16 +699,6 @@ export function CompactHeader({
                 ) : null}
               </li>
             </ul>
-
-            {promotional ? (
-              <NativeCategoryLink
-                href={categoryPath(locale, promotional.slug)}
-                onClick={closeMobile}
-                className="mt-6 flex min-h-15 items-center justify-center rounded-full bg-accent px-5 font-heading text-xl font-extrabold text-contrast shadow-button"
-              >
-                {promotional.name}
-              </NativeCategoryLink>
-            ) : null}
 
             <div className="mt-7 grid gap-1 border-t border-border pt-5">
               <NativeCategoryLink href={pagePath("faq", locale)} onClick={closeMobile} className={mobilePanelLinkClass}>

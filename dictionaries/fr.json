@@ -110,11 +110,16 @@
     "perHundredMilliliters": "Valeurs nutritionnelles pour 100 ml",
     "faqFallback": "Aucune question répondue pour ce produit. Contactez-nous pour plus d'informations.",
     "stockAlert": "Prévenez-moi",
-    "loadingQuickView": "Chargement du produit…"
+    "loadingQuickView": "Chargement du produit…",
+    "orderUspShippingTime": "Commandé avant 12h00, expédié sous 24 heures",
+    "orderUspFreeShipping": "Livraison gratuite dès 50 € (NL) et 70 € (BE)",
+    "orderUspMarketPickup": "Ou retrait gratuit au marché"
   },
   "cart": {
     "title": "Panier",
     "empty": "Votre panier est vide.",
+    "emptyCta": "Découvrir l’assortiment",
+    "emptyCategoriesHeading": "Ou choisissez directement une catégorie",
     "checkout": "Commander",
     "total": "Total",
     "remove": "Supprimer",

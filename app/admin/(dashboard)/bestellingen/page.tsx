@@ -20,6 +20,11 @@ import {
   isHandleable,
   parseHandlingFilter,
 } from "@/lib/order-handling";
+import {
+  buildCustomerOrderCountMap,
+  formatCustomerOrderCount,
+  getCustomerOrderCount,
+} from "@/lib/order-customer-count";
 import { OrderHandlingControls } from "./OrderHandlingControls";
 
 const shortDateTime = (date: Date) =>
@@ -52,7 +57,7 @@ export default async function BestellingenPage({
   const activeStatus =
     status && VALID_STATUSES.has(status) ? (status as OrderStatus) : null;
 
-  const [orders, handlingCounts] = await Promise.all([
+  const [orders, handlingCounts, customerOrderGroups] = await Promise.all([
     prisma.order.findMany({
     where: {
       ...(activeStatus ? { status: activeStatus } : {}),
@@ -79,7 +84,14 @@ export default async function BestellingenPage({
     },
     }),
     Promise.all(HANDLING_FILTERS.map((filter) => prisma.order.count({ where: handlingWhere(filter) }))),
+    prisma.order.groupBy({
+      by: ["contactEmail"],
+      where: { isTest: false, status: { in: ["PAID", "FULFILLED"] } },
+      _count: { _all: true },
+    }),
   ]);
+
+  const customerOrderCounts = buildCustomerOrderCountMap(customerOrderGroups);
 
   return (
     <div>
@@ -157,7 +169,12 @@ export default async function BestellingenPage({
               </tr>
             </thead>
             <tbody>
-              {orders.map((order) => (
+              {orders.map((order) => {
+                const customerOrderCount = order.isTest
+                  ? 0
+                  : getCustomerOrderCount(customerOrderCounts, order.contactEmail);
+                const customerOrderLabel = formatCustomerOrderCount(customerOrderCount);
+                return (
                 <tr key={order.id} className="border-b border-border last:border-0">
                   <td className="px-4 py-3">
                     <Link
@@ -168,7 +185,21 @@ export default async function BestellingenPage({
                     </Link>
                   </td>
                   <td className="px-4 py-3">
-                    <div className="text-text">{order.contactName}</div>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="text-text">{order.contactName}</span>
+                      {customerOrderLabel ? (
+                        <span
+                          className={cn(
+                            "rounded-full border px-2 py-0.5 text-xs font-semibold",
+                            customerOrderCount > 1
+                              ? "border-emerald-300 bg-emerald-50 text-emerald-900"
+                              : "border-border bg-background text-muted"
+                          )}
+                        >
+                          {customerOrderLabel}
+                        </span>
+                      ) : null}
+                    </div>
                     <div className="text-muted">{order.contactEmail}</div>
                   </td>
                   <td className="px-4 py-3">
@@ -186,7 +217,9 @@ export default async function BestellingenPage({
                     {isHandleable(order) ? (
                       <OrderHandlingControls
                         orderId={order.id}
+                        status={order.status}
                         isPickup={order.deliveryMethod === "PICKUP"}
+                        hasTrackingCode={Boolean(order.postnlTrackingCode?.trim())}
                         processed={Boolean(order.processedAt)}
                         ready={Boolean(order.readyForPickupAt)}
                         processedNote={describeHandled(order.processedAt, order.processedByName, shortDateTime)}
@@ -236,7 +269,8 @@ export default async function BestellingenPage({
                     {formatPrice(order.totalCents, "nl")}
                   </td>
                 </tr>
-              ))}
+                );
+              })}
             </tbody>
           </table>
         </div>

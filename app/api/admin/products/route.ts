@@ -25,6 +25,11 @@ import {
   publicationBlockedContract,
 } from "@/lib/product-publication-readiness";
 import { prisma } from "@/lib/prisma";
+import {
+  VARIANT_ORDER_ATTRIBUTE_KEY,
+  serializeVariantOrder,
+  sortProductVariants,
+} from "@/lib/variant-order";
 
 function translationData(translation: ProductTranslationInput) {
   return {
@@ -146,6 +151,35 @@ export async function POST(request: NextRequest) {
             return { ...category, sortOrder: (maximum._max.sortOrder ?? -1) + 1 };
           }));
 
+      if (input.categories && input.categoryPlacementMode === "manual") {
+        for (const category of categoryAssignments) {
+          const collision = await tx.productCategory.findFirst({
+            where: {
+              categoryId: category.categoryId,
+              sortOrder: category.sortOrder,
+            },
+            select: { productId: true },
+          });
+          if (collision) {
+            await tx.productCategory.updateMany({
+              where: {
+                categoryId: category.categoryId,
+                sortOrder: { gte: category.sortOrder },
+              },
+              data: { sortOrder: { increment: 1 } },
+            });
+          }
+        }
+      }
+
+      const persistedCategoryAssignments = categoryAssignments.map(
+        ({ categoryId, isPrimary, sortOrder }) => ({
+          categoryId,
+          isPrimary,
+          sortOrder,
+        })
+      );
+
       const created = await tx.product.create({
         data: {
           sku: input.sku,
@@ -156,8 +190,8 @@ export async function POST(request: NextRequest) {
           isActive: input.isActive,
           isSoldOut: input.isSoldOut ?? false,
           translations: { create: translations.map(translationData) },
-          productCategories: categoryAssignments.length
-            ? { create: categoryAssignments }
+          productCategories: persistedCategoryAssignments.length
+            ? { create: persistedCategoryAssignments }
             : undefined,
           variants: input.variants.length
             ? {
@@ -185,6 +219,17 @@ export async function POST(request: NextRequest) {
       });
 
       await upsertNutrition(tx, created.id, input.nutrition);
+      if (input.variants.length > 0) {
+        await tx.productAttribute.upsert({
+          where: { productId_key: { productId: created.id, key: VARIANT_ORDER_ATTRIBUTE_KEY } },
+          update: { value: serializeVariantOrder(input.variants.map((variant) => variant.sku)) },
+          create: {
+            productId: created.id,
+            key: VARIANT_ORDER_ATTRIBUTE_KEY,
+            value: serializeVariantOrder(input.variants.map((variant) => variant.sku)),
+          },
+        });
+      }
       if (input.recommendationIds.length) {
         await tx.productRecommendation.createMany({
           data: input.recommendationIds.map((targetProductId, sortOrder) => ({
@@ -215,10 +260,14 @@ export async function POST(request: NextRequest) {
             promotionText: true,
           },
         },
-        variants: { select: { id: true, sku: true }, orderBy: { sku: "asc" } },
+        variants: { select: { id: true, sku: true }, orderBy: [{ sku: "asc" }, { id: "asc" }] },
         images: { select: { id: true, sortOrder: true, isPrimary: true }, orderBy: { sortOrder: "asc" } },
       },
     });
+    const orderedVariants = sortProductVariants(
+      created.variants,
+      input.variants.map((variant) => variant.sku)
+    );
     const revalidation = revalidateProductStorefront({
       productId,
       translations: translations.map(({ locale, slug }) => ({ locale, slug })),
@@ -235,7 +284,7 @@ export async function POST(request: NextRequest) {
       ok: true,
       productId,
       version: created.updatedAt.toISOString(),
-      variants: created.variants,
+      variants: orderedVariants,
       images: created.images,
       translations: created.translations,
       frontendSynced: revalidation.frontendSynced,

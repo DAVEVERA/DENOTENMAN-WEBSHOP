@@ -25,6 +25,11 @@ import type { ProductRevalidationInput } from "@/lib/product-visibility";
 import { notifyPendingStockSubscribers } from "@/lib/stock-notifications";
 import { prisma } from "@/lib/prisma";
 import {
+  VARIANT_ORDER_ATTRIBUTE_KEY,
+  serializeVariantOrder,
+  sortProductVariants,
+} from "@/lib/variant-order";
+import {
   PublicationBlockedError,
   getPublicationReadiness,
   publicationReadinessRegressed,
@@ -376,21 +381,57 @@ export async function PATCH(request: NextRequest, { params }: { params: Promise<
         isPrimary: category.isPrimary,
         sortOrder: category.sortOrder,
       }));
+      const currentCategoryById = new Map(
+        currentCategories.map((category) => [category.categoryId, category])
+      );
+      const isManualCategoryPlacement =
+        Boolean(input.categories) && input.categoryPlacementMode === "manual";
       const categoryAssignments = await resolveCategoryAssignments(
         tx,
         requestedCategories,
         currentCategories,
-        Boolean(input.categories) && input.categoryPlacementMode === "manual"
+        isManualCategoryPlacement
       );
       await tx.productCategory.updateMany({ where: { productId: id }, data: { isPrimary: false } });
       await tx.productCategory.deleteMany({
         where: { productId: id, categoryId: { notIn: requestedCategoryIds } },
       });
       for (const category of categoryAssignments) {
+        const previousAssignment = currentCategoryById.get(category.categoryId);
+        const shouldShiftSiblings =
+          isManualCategoryPlacement &&
+          (!previousAssignment ||
+            previousAssignment.sortOrder !== category.sortOrder ||
+            category.prioritizePosition === true);
+        if (shouldShiftSiblings) {
+          const collision = await tx.productCategory.findFirst({
+            where: {
+              categoryId: category.categoryId,
+              productId: { not: id },
+              sortOrder: category.sortOrder,
+            },
+            select: { productId: true },
+          });
+          if (collision) {
+            await tx.productCategory.updateMany({
+              where: {
+                categoryId: category.categoryId,
+                productId: { not: id },
+                sortOrder: { gte: category.sortOrder },
+              },
+              data: { sortOrder: { increment: 1 } },
+            });
+          }
+        }
         await tx.productCategory.upsert({
           where: { productId_categoryId: { productId: id, categoryId: category.categoryId } },
           update: { isPrimary: category.isPrimary, sortOrder: category.sortOrder },
-          create: { productId: id, ...category },
+          create: {
+            productId: id,
+            categoryId: category.categoryId,
+            isPrimary: category.isPrimary,
+            sortOrder: category.sortOrder,
+          },
         });
       }
 
@@ -456,6 +497,21 @@ export async function PATCH(request: NextRequest, { params }: { params: Promise<
       }
 
       await upsertNutrition(tx, id, input.nutrition);
+      if (input.variants.length > 0) {
+        await tx.productAttribute.upsert({
+          where: { productId_key: { productId: id, key: VARIANT_ORDER_ATTRIBUTE_KEY } },
+          update: { value: serializeVariantOrder(input.variants.map((variant) => variant.sku)) },
+          create: {
+            productId: id,
+            key: VARIANT_ORDER_ATTRIBUTE_KEY,
+            value: serializeVariantOrder(input.variants.map((variant) => variant.sku)),
+          },
+        });
+      } else {
+        await tx.productAttribute.deleteMany({
+          where: { productId: id, key: VARIANT_ORDER_ATTRIBUTE_KEY },
+        });
+      }
       const isAvailable = (active: boolean, soldOut: boolean, variants: Array<{ isActive: boolean; stock: number }>) =>
         active && !soldOut && variants.some((variant) => variant.isActive && (process.env.UNLIMITED_STOCK === "true" || variant.stock > 0));
       shouldNotify = !isAvailable(current.isActive, current.isSoldOut, current.variants)
@@ -516,10 +572,14 @@ export async function PATCH(request: NextRequest, { params }: { params: Promise<
           promotionText: true,
         },
       },
-      variants: { select: { id: true, sku: true }, orderBy: { sku: "asc" } },
+      variants: { select: { id: true, sku: true }, orderBy: [{ sku: "asc" }, { id: "asc" }] },
       images: { select: { id: true, sortOrder: true, isPrimary: true }, orderBy: { sortOrder: "asc" } },
     },
   });
+  const orderedVariants = sortProductVariants(
+    updated?.variants ?? [],
+    input.variants.map((variant) => variant.sku)
+  );
   const undoToken = revalidationContext.visibilityUndoContext
     ? await createProductVisibilityUndoToken({
         productId: id,
@@ -530,7 +590,7 @@ export async function PATCH(request: NextRequest, { params }: { params: Promise<
   return NextResponse.json({
     ok: true,
     version: updated?.updatedAt.toISOString(),
-    variants: updated?.variants ?? [],
+    variants: orderedVariants,
     images: updated?.images ?? [],
     translations: updated?.translations ?? [],
     undoToken,

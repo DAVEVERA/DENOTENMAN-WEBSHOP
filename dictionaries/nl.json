@@ -110,11 +110,16 @@
     "perHundredMilliliters": "Voedingswaarde per 100 ml",
     "faqFallback": "Nog geen vragen beantwoord voor dit product. Neem contact op voor meer informatie.",
     "stockAlert": "Geef me een seintje",
-    "loadingQuickView": "Product laden…"
+    "loadingQuickView": "Product laden…",
+    "orderUspShippingTime": "Voor 12:00 besteld, binnen 24 uur verzonden",
+    "orderUspFreeShipping": "Gratis verzending vanaf € 50 (NL) en € 70 (BE)",
+    "orderUspMarketPickup": "Of gratis afhalen op de markt"
   },
   "cart": {
     "title": "Winkelwagen",
     "empty": "Nog niets in je winkelwagen.",
+    "emptyCta": "Bekijk het assortiment",
+    "emptyCategoriesHeading": "Of kies direct een categorie",
     "checkout": "Afrekenen",
     "total": "Totaal",
     "remove": "Verwijderen",

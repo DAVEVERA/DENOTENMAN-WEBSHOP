@@ -17,6 +17,7 @@ import en from "@/dictionaries/en.json";
 import fr from "@/dictionaries/fr.json";
 import { resolveProductDescription } from "@/lib/product-description";
 import { ProductFaqAccordion } from "@/components/product/ProductFaqAccordion";
+import { ProductOrderUsps } from "@/components/product/ProductOrderUsps";
 import { ProductViewTracker } from "@/components/product/ProductViewTracker";
 
 const dictionaries = { nl, en, fr };
@@ -208,6 +209,8 @@ export function ProductDetailContent({
             </p>
           </div>
         )}
+
+        <ProductOrderUsps locale={locale} />
 
         <div className="mt-8">
           <Tabs

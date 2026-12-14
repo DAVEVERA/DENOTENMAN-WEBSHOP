@@ -1,6 +1,14 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  confirmNewsletterSubscription,
+  createNewsletterConfirmToken,
+  newsletterConfirmationSecret,
+  newsletterConfirmationUrl,
+  renderNewsletterConfirmationEmail,
+  verifyNewsletterConfirmToken,
+} from "../lib/newsletter-confirmation";
+import {
   createNewsletterRateLimiter,
   newsletterRedirectUrl,
   newsletterSignupInputSchema,
@@ -229,4 +237,115 @@ test("newsletter rate limiter resets by window and remains usable when its key c
 
   time = 2_001;
   assert.deepEqual(rateLimit("first"), { limited: false, retryAfterSeconds: 1 });
+});
+
+test("newsletter confirmation token round-trips and rejects tampered, wrong-secret or expired tokens", () => {
+  const secret = "test-newsletter-confirm-secret-123456";
+  const now = 1_700_000_000_000;
+  const token = createNewsletterConfirmToken(
+    { email: " Klant@Example.COM ", locale: "nl" },
+    secret,
+    now,
+  );
+
+  assert.deepEqual(verifyNewsletterConfirmToken(token, secret, now + 60_000), {
+    email: "klant@example.com",
+    locale: "nl",
+  });
+  assert.equal(verifyNewsletterConfirmToken(`${token}x`, secret, now + 60_000), null);
+  assert.equal(verifyNewsletterConfirmToken(token, "other-secret-1234567890", now + 60_000), null);
+  assert.equal(
+    verifyNewsletterConfirmToken(token, secret, now + 73 * 60 * 60 * 1000),
+    null,
+  );
+});
+
+test("newsletter confirmation URL and redirect use the public site origin", () => {
+  const url = newsletterConfirmationUrl(
+    "https://0.0.0.0:8080/api/mailchimp",
+    "https://denotenman.com",
+    "abc.def",
+  );
+  assert.equal(url, "https://denotenman.com/api/mailchimp/confirm?token=abc.def");
+  assert.equal(
+    newsletterRedirectUrl(
+      "https://0.0.0.0:8080/api/mailchimp/confirm",
+      "https://denotenman.com",
+      "nl",
+      "confirmed",
+    ).toString(),
+    "https://denotenman.com/nl?newsletter=confirmed#newsletter-signup",
+  );
+});
+
+test("newsletter confirmation email renders localized HTML and plain text with safe link", () => {
+  const nlMail = renderNewsletterConfirmationEmail(
+    "nl",
+    "https://denotenman.com/api/mailchimp/confirm?token=a&b=c",
+  );
+  assert.match(nlMail.subject, /Bevestig je aanmelding/u);
+  assert.match(nlMail.html, /https:\/\/denotenman\.com\/api\/mailchimp\/confirm\?token=a&amp;b=c/u);
+  assert.match(nlMail.text, /https:\/\/denotenman\.com\/api\/mailchimp\/confirm\?token=a&b=c/u);
+
+  const enMail = renderNewsletterConfirmationEmail("en", "https://denotenman.com/api/mailchimp/confirm?token=x");
+  assert.match(enMail.subject, /Confirm your De Notenman newsletter/u);
+
+  const frMail = renderNewsletterConfirmationEmail("fr", "https://denotenman.com/api/mailchimp/confirm?token=x");
+  assert.match(frMail.subject, /Confirmez votre inscription/u);
+});
+
+test("confirmNewsletterSubscription subscribes in Mailchimp and saves local consent only for valid tokens", async () => {
+  const secret = "test-newsletter-confirm-secret-123456";
+  const now = 1_700_000_000_000;
+  const token = createNewsletterConfirmToken({ email: "klant@example.com", locale: "fr" }, secret, now);
+  const calls: string[] = [];
+
+  const confirmed = await confirmNewsletterSubscription(
+    token,
+    secret,
+    {
+      async subscribeMailchimpMember(payload) {
+        calls.push(`mailchimp:${payload.email}:${payload.locale}`);
+      },
+      async saveSubscribedConsent(payload) {
+        calls.push(`local:${payload.email}:${payload.locale}`);
+      },
+    },
+    now + 10_000,
+  );
+
+  assert.deepEqual(confirmed, { email: "klant@example.com", locale: "fr" });
+  assert.deepEqual(calls, [
+    "mailchimp:klant@example.com:fr",
+    "local:klant@example.com:fr",
+  ]);
+
+  const invalidCalls: string[] = [];
+  const rejected = await confirmNewsletterSubscription(
+    "invalid.token",
+    secret,
+    {
+      async subscribeMailchimpMember() {
+        invalidCalls.push("mailchimp");
+      },
+      async saveSubscribedConsent() {
+        invalidCalls.push("local");
+      },
+    },
+    now + 10_000,
+  );
+  assert.equal(rejected, null);
+  assert.deepEqual(invalidCalls, []);
+});
+
+test("newsletterConfirmationSecret picks configured server secret with minimum length", () => {
+  assert.equal(newsletterConfirmationSecret({}), null);
+  assert.equal(newsletterConfirmationSecret({ MAILCHIMP_WEBHOOK_SECRET: "short" }), null);
+  assert.equal(
+    newsletterConfirmationSecret({
+      MAILCHIMP_WEBHOOK_SECRET: "webhook-secret-long-enough",
+      NEWSLETTER_CONFIRM_SECRET: "explicit-confirm-secret-123",
+    }),
+    "explicit-confirm-secret-123",
+  );
 });

@@ -16,15 +16,23 @@ export type NewsletterSignupCopy = {
   submit: string;
   submitting: string;
   success: string;
+  confirmed?: string;
   invalid: string;
   unavailable: string;
   rateLimited: string;
+};
+
+const DEFAULT_CONFIRMED_COPY: Record<Locale, string> = {
+  nl: "Je aanmelding is bevestigd. Welkom bij de nieuwsbrief van De Notenman.",
+  en: "Your subscription is confirmed. Welcome to De Notenman's newsletter.",
+  fr: "Votre inscription est confirmée. Bienvenue dans la newsletter de De Notenman.",
 };
 
 type SubmissionState =
   | "idle"
   | "submitting"
   | "success"
+  | "confirmed"
   | "invalid"
   | "unavailable"
   | "rate-limited";
@@ -46,6 +54,7 @@ export function NewsletterSignup({
     const status = new URLSearchParams(window.location.search).get("newsletter");
     if (
       status === "success" ||
+      status === "confirmed" ||
       status === "invalid" ||
       status === "unavailable" ||
       status === "rate-limited"
@@ -93,16 +102,19 @@ export function NewsletterSignup({
     }
   }
 
+  const isPositiveState = state === "success" || state === "confirmed";
   const message =
-    state === "success"
-      ? copy.success
-      : state === "invalid"
-        ? copy.invalid
-        : state === "rate-limited"
-          ? copy.rateLimited
-          : state === "unavailable"
-            ? copy.unavailable
-            : "";
+    state === "confirmed"
+      ? copy.confirmed ?? DEFAULT_CONFIRMED_COPY[locale]
+      : state === "success"
+        ? copy.success
+        : state === "invalid"
+          ? copy.invalid
+          : state === "rate-limited"
+            ? copy.rateLimited
+            : state === "unavailable"
+              ? copy.unavailable
+              : "";
 
   return (
     <section
@@ -210,9 +222,9 @@ export function NewsletterSignup({
 
           <p
             id="newsletter-message"
-            className={`min-h-0 text-body-sm font-semibold ${message ? "mt-2" : "h-0 overflow-hidden"} ${state === "success" ? "text-green-300" : "text-red-300"}`}
+            className={`min-h-0 text-body-sm font-semibold ${message ? "mt-2" : "h-0 overflow-hidden"} ${isPositiveState ? "text-green-300" : "text-red-300"}`}
             role={
-              state === "success" ? "status" : message ? "alert" : undefined
+              isPositiveState ? "status" : message ? "alert" : undefined
             }
             aria-live="polite"
           >

@@ -1,8 +1,16 @@
+import { randomUUID } from "node:crypto";
 import { NextResponse, type NextRequest } from "next/server";
+import { aftersalesProviderStatus, sendAftersalesMail } from "@/lib/aftersales/provider";
 import { getMailchimpEnvironment } from "@/lib/env";
 import { getMailchimpClient } from "@/lib/mailchimp/client";
 import { runMailchimpRequest } from "@/lib/mailchimp/limiter";
 import { subscriberHash } from "@/lib/mailchimp/subscriberHash";
+import {
+  createNewsletterConfirmToken,
+  newsletterConfirmationSecret,
+  newsletterConfirmationUrl,
+  renderNewsletterConfirmationEmail,
+} from "@/lib/newsletter-confirmation";
 import {
   createNewsletterRateLimiter,
   newsletterSignupInputSchema,
@@ -128,10 +136,33 @@ export async function POST(request: NextRequest) {
         });
         return existing?.status ?? null;
       },
-      async addPendingMailchimpMember(signup, existingStatus) {
+      async addPendingMailchimpMember(signup) {
+        const providerStatus = aftersalesProviderStatus();
+        const confirmSecret = newsletterConfirmationSecret();
+        if (providerStatus.provider !== "none" && confirmSecret) {
+          const token = createNewsletterConfirmToken(
+            { email: signup.email, locale: signup.locale },
+            confirmSecret,
+          );
+          const confirmUrl = newsletterConfirmationUrl(
+            request.url,
+            process.env.SITE_URL,
+            token,
+          );
+          const email = renderNewsletterConfirmationEmail(signup.locale, confirmUrl);
+          await sendAftersalesMail({
+            deliveryId: `newsletter-confirm-${randomUUID()}`,
+            orderId: "newsletter-signup",
+            trigger: "NEWSLETTER_CONFIRM",
+            to: signup.email,
+            subject: email.subject,
+            html: email.html,
+            text: email.text,
+          });
+          return;
+        }
+
         const environment = getMailchimpEnvironment();
-        const shouldRequestFreshConfirmation =
-          existingStatus === "UNSUBSCRIBED" || existingStatus === "CLEANED";
         await runMailchimpRequest(() =>
           getMailchimpClient().lists.setListMember(
             environment.MAILCHIMP_AUDIENCE_ID,
@@ -139,7 +170,7 @@ export async function POST(request: NextRequest) {
             {
               email_address: signup.email,
               status_if_new: "pending",
-              ...(shouldRequestFreshConfirmation ? { status: "pending" as const } : {}),
+              status: "pending",
               merge_fields: { LOCALE: signup.locale },
             }
           )
@@ -171,7 +202,12 @@ export async function POST(request: NextRequest) {
       typeof error === "object" && error !== null && "status" in error
         ? String(error.status)
         : "unknown";
-    console.error("Newsletter signup dependency failed", { status });
+    const code =
+      typeof error === "object" && error !== null && "code" in error
+        ? String(error.code)
+        : undefined;
+    const message = error instanceof Error ? error.message.slice(0, 200) : undefined;
+    console.error("Newsletter signup dependency failed", { status, code, message });
     if (formSubmission) {
       return formRedirect(request, parsed.data.locale, "unavailable");
     }

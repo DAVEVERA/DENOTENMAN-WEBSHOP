@@ -35,9 +35,7 @@ export function VariantSelector({
   };
 }) {
   const dictionary = dictionaries[locale];
-  const firstVariant = [...variants].sort(
-    (left, right) => left.weightGrams - right.weightGrams
-  )[0];
+  const firstVariant = variants[0];
   const initialVariant =
     variants.find((variant) => variant.sku === initialVariantSku) ?? firstVariant;
   const [selectedId, setSelectedId] = useState(initialVariant?.id);

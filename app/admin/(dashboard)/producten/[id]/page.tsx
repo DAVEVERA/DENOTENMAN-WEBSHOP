@@ -8,6 +8,12 @@ import { ProductPromotionToggles } from "@/components/admin-panel/promotions/Pro
 import { productPromotionToggles } from "@/lib/promotions/product-toggles";
 import { sanitizeProductHtml, sanitizeProductShortHtml } from "@/lib/product-content";
 import { safeCopywriterReturnTo } from "@/lib/admin-return-to";
+import {
+  VARIANT_ORDER_ATTRIBUTE_KEY,
+  parseVariantOrder,
+  sortProductVariants,
+} from "@/lib/variant-order";
+import { extractAssignedCategoryLeaves } from "@/lib/admin-product-categories";
 
 const productLocales = ["nl", "en", "fr"] as const;
 
@@ -39,7 +45,7 @@ export default async function AdminProductEditPage({
       translations: true,
       attributes: true,
       images: true,
-      variants: { include: { translations: true }, orderBy: { sku: "asc" } },
+      variants: { include: { translations: true }, orderBy: [{ sku: "asc" }, { id: "asc" }] },
       recommendations: { orderBy: { sortOrder: "asc" } },
       productCategories: {
         include: { category: { include: { translations: true } } },
@@ -81,7 +87,11 @@ export default async function AdminProductEditPage({
       sortOrder: image.sortOrder,
     }));
 
-  const variants = product.variants.map((variant) => ({
+  const attributeValues = new Map(product.attributes.map((attribute) => [attribute.key, attribute.value]));
+  const variantOrder = parseVariantOrder(attributeValues.get(VARIANT_ORDER_ATTRIBUTE_KEY));
+  const sortedVariants = sortProductVariants(product.variants, variantOrder);
+
+  const variants = sortedVariants.map((variant) => ({
     id: variant.id,
     sku: variant.sku,
     label: variant.translations.find((translation) => translation.locale === "nl")?.label ?? "",
@@ -99,6 +109,19 @@ export default async function AdminProductEditPage({
   const categoryOptions = categories
     .map((category) => ({ id: category.id, parentId: category.parentId, name: category.translations[0]?.name }))
     .filter((category): category is { id: string; parentId: string | null; name: string } => Boolean(category.name));
+  const categoryNameById = new Map(categoryOptions.map((category) => [category.id, category.name]));
+  const assignedLeaves = extractAssignedCategoryLeaves(
+    product.productCategories.map((link) => ({
+      categoryId: link.categoryId,
+      isPrimary: link.isPrimary,
+      sortOrder: link.sortOrder,
+    })),
+    categoryOptions
+  );
+  const categorySummary = assignedLeaves
+    .map((assignment) => categoryNameById.get(assignment.categoryId))
+    .filter((name): name is string => Boolean(name))
+    .join(", ") || categoryName;
   const recommendationOptions = productOptions
     .map((item) => ({ id: item.id, name: item.translations[0]?.name }))
     .filter((item): item is { id: string; name: string } => Boolean(item.name));
@@ -126,7 +149,6 @@ export default async function AdminProductEditPage({
     en: translationDraft("en"),
     fr: translationDraft("fr"),
   };
-  const attributeValues = new Map(product.attributes.map((attribute) => [attribute.key, attribute.value]));
   const nutrition = {
     "nutrition.energyKj": attributeValues.get("nutrition.energyKj") ?? "",
     "nutrition.energyKcal": attributeValues.get("nutrition.energyKcal") ?? "",
@@ -192,7 +214,7 @@ export default async function AdminProductEditPage({
           </h1>
           <p className="mt-1 text-body-sm text-muted">
             SKU {product.sku} · Slug {product.slug}
-            {categoryName ? ` · ${categoryName}` : ""}
+            {categorySummary ? ` · ${categorySummary}` : ""}
           </p>
         </div>
       </div>

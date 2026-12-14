@@ -17,7 +17,15 @@ const PLACEMENT_OPTIONS = [
 
 type InitialBanner = { id: string; title: string; imageUrl: string; linkUrl: string | null; placement: "HOMEPAGE" | "CATEGORY" | "PROMOTION" | "PAGE"; targetPath: string | null; slot: "TOP" | "BOTTOM"; isActive: boolean; isPublished: boolean; sortOrder: number; startsAt: string | null; endsAt: string | null };
 
-export function BannerCreateForm({ initial }: { initial?: InitialBanner }) {
+type CategoryOption = { slug: string; name: string };
+
+export function BannerCreateForm({
+  initial,
+  categories = [],
+}: {
+  initial?: InitialBanner;
+  categories?: CategoryOption[];
+}) {
   const router = useRouter();
 
   const [title, setTitle] = useState(initial?.title ?? "");
@@ -89,7 +97,12 @@ export function BannerCreateForm({ initial }: { initial?: InitialBanner }) {
           imageUrl: trimmedImageUrl,
           linkUrl: linkUrl.trim().length > 0 ? linkUrl.trim() : null,
           placement,
-          targetPath: placement === "PAGE" ? targetPath.trim() : null,
+          targetPath:
+            placement === "PAGE"
+              ? targetPath.trim()
+              : placement === "CATEGORY"
+                ? targetPath.trim() || null
+                : null,
           slot,
           isActive,
           isPublished,
@@ -106,7 +119,7 @@ export function BannerCreateForm({ initial }: { initial?: InitialBanner }) {
         return;
       }
 
-      router.push("/admin/marketing/banners");
+      router.replace("/admin/marketing/banners");
       router.refresh();
     } catch {
       setState("error");
@@ -138,6 +151,27 @@ export function BannerCreateForm({ initial }: { initial?: InitialBanner }) {
           <input required value={targetPath} onChange={(event) => setTargetPath(event.target.value)} placeholder="/nl/products/voorbeeld" className="mt-1 w-full rounded-button border border-border bg-background px-3 py-2 text-body-md" />
           <span className="mt-1 block text-xs font-normal text-muted">Kopieer het pad van de gewenste webshoppagina, vanaf de eerste /.</span>
         </label> : null}
+        {placement === "CATEGORY" ? (
+          <label className="font-heading text-body-sm font-semibold text-text">
+            Categorie
+            <select
+              id="banner-category"
+              value={targetPath}
+              onChange={(event) => setTargetPath(event.target.value)}
+              className="mt-1 w-full rounded-button border border-border bg-background px-3 py-2 text-body-md text-text focus:outline-none focus:ring-2 focus:ring-accent"
+            >
+              <option value="">Alle categorieën</option>
+              {categories.map((category) => (
+                <option key={category.slug} value={`/categories/${category.slug}`}>
+                  {category.name}
+                </option>
+              ))}
+            </select>
+            <span className="mt-1 block text-xs font-normal text-muted">
+              Kies een specifieke categorie of toon op alle categoriepagina&apos;s (werkt automatisch voor NL, EN en FR).
+            </span>
+          </label>
+        ) : null}
         <label className="font-heading text-body-sm font-semibold text-text">Positie op de pagina
           <select value={slot} onChange={(event) => setSlot(event.target.value as "TOP" | "BOTTOM")} className="mt-1 w-full rounded-button border border-border bg-background px-3 py-2 text-body-md"><option value="TOP">Boven de pagina-inhoud</option><option value="BOTTOM">Onder de pagina-inhoud</option></select>
         </label>
@@ -198,7 +232,15 @@ export function BannerCreateForm({ initial }: { initial?: InitialBanner }) {
             <select
               id="banner-placement"
               value={placement}
-              onChange={(event) => setPlacement(event.target.value as (typeof PLACEMENT_OPTIONS)[number]["value"])}
+              onChange={(event) => {
+                const next = event.target.value as (typeof PLACEMENT_OPTIONS)[number]["value"];
+                setPlacement(next);
+                if (next !== "PAGE" && next !== "CATEGORY") {
+                  setTargetPath("");
+                } else if (next === "CATEGORY" && targetPath && !targetPath.startsWith("/categories/")) {
+                  setTargetPath("");
+                }
+              }}
               className="mt-1 w-full rounded-button border border-border bg-background px-3 py-2 text-body-md text-text focus:outline-none focus:ring-2 focus:ring-accent"
             >
               {PLACEMENT_OPTIONS.map((option) => (
@@ -307,6 +349,10 @@ function errorMessageFor(code: string | undefined): string {
   switch (code) {
     case "VALIDATION_ERROR":
       return "Controleer de ingevulde velden.";
+    case "TARGET_PATH_REQUIRED":
+      return "Vul een pagina-pad in.";
+    case "INVALID_CATEGORY_PATH":
+      return "Kies een geldige categorie.";
     case "INVALID_STARTS_AT":
       return "Startdatum is ongeldig.";
     case "INVALID_ENDS_AT":

@@ -35,7 +35,7 @@ export function newsletterRedirectUrl(
   requestUrl: string,
   publicSiteUrl: string | undefined,
   locale: Locale,
-  status: "success" | "invalid" | "unavailable" | "rate-limited",
+  status: "success" | "confirmed" | "invalid" | "unavailable" | "rate-limited",
 ): URL {
   const destination = new URL(`/${locale}`, publicSiteUrl?.trim() || requestUrl);
   destination.searchParams.set("newsletter", status);

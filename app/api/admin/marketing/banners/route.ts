@@ -1,3 +1,4 @@
+import { revalidatePath } from "next/cache";
 import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 import { z } from "zod";
@@ -6,6 +7,9 @@ import { getAdminSession } from "@/lib/admin-api-auth";
 import { recordAudit } from "@/lib/admin-audit";
 import { isSameOriginMutation } from "@/lib/admin-request-security";
 import { revalidateStorefrontBanners } from "@/lib/catalog-cache";
+import { normalizeCategoryTargetSlug } from "@/lib/marketing/banner-placement";
+
+export const dynamic = "force-dynamic";
 
 const bannerInputSchema = z
   .object({
@@ -69,6 +73,20 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: "END_BEFORE_START" }, { status: 400 });
   }
 
+  const resolvedTargetPath =
+    input.placement === "PAGE"
+      ? input.targetPath ?? null
+      : input.placement === "CATEGORY" && input.targetPath
+        ? (() => {
+            const slug = normalizeCategoryTargetSlug(input.targetPath);
+            return slug ? `/categories/${slug}` : null;
+          })()
+        : null;
+
+  if (input.placement === "CATEGORY" && input.targetPath && !resolvedTargetPath) {
+    return NextResponse.json({ error: "INVALID_CATEGORY_PATH" }, { status: 400 });
+  }
+
   const created = await prisma.$transaction(async (tx) => {
     const banner = await tx.marketingBanner.create({
       data: {
@@ -76,7 +94,7 @@ export async function POST(request: NextRequest) {
         imageUrl: input.imageUrl,
         linkUrl: input.linkUrl?.trim() ? input.linkUrl.trim() : null,
         placement: input.placement,
-        targetPath: input.placement === "PAGE" ? input.targetPath : null,
+        targetPath: resolvedTargetPath,
         slot: input.slot,
         isActive: input.isActive,
         isPublished: input.isPublished,
@@ -93,6 +111,7 @@ export async function POST(request: NextRequest) {
 
   try {
     revalidateStorefrontBanners();
+    revalidatePath("/admin/marketing/banners");
   } catch (error) {
     console.error("Failed to revalidate storefront banners cache", { error });
   }

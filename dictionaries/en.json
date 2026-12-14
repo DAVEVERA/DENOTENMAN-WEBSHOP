@@ -110,11 +110,16 @@
     "perHundredMilliliters": "Nutritional value per 100 ml",
     "faqFallback": "No questions answered yet for this product. Contact us for more information.",
     "stockAlert": "Notify me",
-    "loadingQuickView": "Loading product…"
+    "loadingQuickView": "Loading product…",
+    "orderUspShippingTime": "Ordered before 12:00, shipped within 24 hours",
+    "orderUspFreeShipping": "Free shipping from € 50 (NL) and € 70 (BE)",
+    "orderUspMarketPickup": "Or free pickup at the market"
   },
   "cart": {
     "title": "Cart",
     "empty": "Your cart is empty.",
+    "emptyCta": "Browse the assortment",
+    "emptyCategoriesHeading": "Or choose a category directly",
     "checkout": "Checkout",
     "total": "Total",
     "remove": "Remove",

@@ -422,6 +422,16 @@ export function MobileNav({
                         {dictionary.nav.viewAll}
                       </NativeCategoryLink>
                     </div>
+                    {promotional ? (
+                      <div className="mb-3 mt-1 px-2">
+                        <PromotionalCategoryLink
+                          category={promotional}
+                          locale={locale}
+                          mobile
+                          onClick={followLink}
+                        />
+                      </div>
+                    ) : null}
                     <ul className="mt-1 flex flex-col overflow-hidden rounded-button border border-border">
                       {visibleCategories.map((category) => (
                         <MobileCategoryRow
@@ -435,16 +445,6 @@ export function MobileNav({
                         />
                       ))}
                     </ul>
-                    {promotional ? (
-                      <div className="mt-3 px-2">
-                        <PromotionalCategoryLink
-                          category={promotional}
-                          locale={locale}
-                          mobile
-                          onClick={followLink}
-                        />
-                      </div>
-                    ) : null}
                   </section>
                   <Link
                     href={cart(locale)}

@@ -24,6 +24,7 @@ export type CatalogSortCandidate<T> = {
   priceCents: number;
   soldQuantity: number;
   viewCount: number;
+  sortOrder?: number | null;
 };
 
 // One completed product sale counts as five deliberate product views. Keeping
@@ -58,9 +59,61 @@ export function sortCatalogCandidates<T>(
       return right.viewCount - left.viewCount || stableNameOrder(left, right);
     }
 
+    const leftOrder = left.sortOrder ?? null;
+    const rightOrder = right.sortOrder ?? null;
+    if (leftOrder !== null || rightOrder !== null) {
+      const normalizedLeft = leftOrder ?? Number.MAX_SAFE_INTEGER;
+      const normalizedRight = rightOrder ?? Number.MAX_SAFE_INTEGER;
+      if (normalizedLeft !== normalizedRight) {
+        return normalizedLeft - normalizedRight;
+      }
+    }
+
     return popularityScore(right) - popularityScore(left) ||
       right.soldQuantity - left.soldQuantity ||
       right.viewCount - left.viewCount ||
       stableNameOrder(left, right);
   });
+}
+
+export function resolveProductCategorySortOrder(
+  productCategories: readonly { categoryId: string; sortOrder: number }[],
+  primaryCategoryId: string | null,
+  scopedCategoryIds: readonly string[]
+): number {
+  if (primaryCategoryId) {
+    const direct = productCategories.find((link) => link.categoryId === primaryCategoryId);
+    if (direct) return direct.sortOrder;
+  }
+
+  if (scopedCategoryIds.length > 0) {
+    const allowed = new Set(scopedCategoryIds);
+    let best = Number.MAX_SAFE_INTEGER;
+    for (const link of productCategories) {
+      if (allowed.has(link.categoryId) && link.sortOrder < best) {
+        best = link.sortOrder;
+      }
+    }
+    if (best !== Number.MAX_SAFE_INTEGER) return best;
+  }
+
+  return Number.MAX_SAFE_INTEGER;
+}
+
+export function sortCategoryProducts<T extends { id: string; name: string }>(
+  entries: readonly { product: T; sortOrder: number }[],
+  locale: string
+): T[] {
+  const collator = new Intl.Collator(locale, { sensitivity: "base", numeric: true });
+  return [...entries]
+    .sort((left, right) => {
+      if (left.sortOrder !== right.sortOrder) {
+        return left.sortOrder - right.sortOrder;
+      }
+      return (
+        collator.compare(left.product.name, right.product.name) ||
+        left.product.id.localeCompare(right.product.id)
+      );
+    })
+    .map((entry) => entry.product);
 }

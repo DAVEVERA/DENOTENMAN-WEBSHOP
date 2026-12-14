@@ -194,7 +194,9 @@ export default async function OrderDetailPage({
               <div className="mt-3">
                 <OrderHandlingControls
                   orderId={order.id}
+                  status={order.status}
                   isPickup={order.deliveryMethod === "PICKUP"}
+                  hasTrackingCode={Boolean(order.postnlTrackingCode?.trim())}
                   processed={Boolean(order.processedAt)}
                   ready={Boolean(order.readyForPickupAt)}
                   processedNote={describeHandled(order.processedAt, order.processedByName, (date) => date.toLocaleString("nl-NL", { timeZone: "Europe/Amsterdam", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }))}

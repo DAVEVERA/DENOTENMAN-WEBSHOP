@@ -14,6 +14,7 @@ import { BackInStockForm } from "@/components/product/BackInStockForm";
 import { productActionButtonClass } from "@/lib/product-action-button";
 import { VariantRows } from "@/components/product/VariantRows";
 import { PromotionBadges, VolumeTierNotice } from "@/components/product/PromotionBadges";
+import { ProductOrderUsps } from "@/components/product/ProductOrderUsps";
 import { ProductViewTracker } from "@/components/product/ProductViewTracker";
 const focusableSelector =
   'a[href], button:not([disabled]), [tabindex]:not([tabindex="-1"])';
@@ -153,9 +154,7 @@ export function ProductQuickView({
   copy?: ProductQuickViewCopy;
 }) {
   const labels = copy ?? quickViewCopies[locale];
-  const firstVariant = [...product.variants].sort(
-    (left, right) => left.weightGrams - right.weightGrams
-  )[0];
+  const firstVariant = product.variants[0];
   const [selectedId, setSelectedId] = useState(firstVariant?.id);
   const [quantity, setQuantity] = useState(1);
   const [added, setAdded] = useState(false);
@@ -374,6 +373,7 @@ export function ProductQuickView({
                   </span>
                 </button>
               </div>
+              <ProductOrderUsps locale={locale} compact />
               <Link
                 href={productPath(locale, product.slug)}
                 onClick={onClose}

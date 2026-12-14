@@ -8,6 +8,8 @@ import {
   createOrderRefund,
   OrderRefundError,
 } from "@/lib/order-refund-service";
+import { determineCancellationEmailKind } from "@/lib/aftersales/cancellation-flow";
+import { sendOrderCancellationEmail } from "@/lib/aftersales/cancellation-service";
 
 const requestSchema = z
   .object({
@@ -73,6 +75,41 @@ export async function POST(
         data: { status: "PROCESSED" },
       });
     }
+
+    let cancellationEmailStatus: string | null = null;
+    if (!refund.order.isTest) {
+      const [orderItems, refundedAggregate] = await Promise.all([
+        prisma.orderItem.findMany({
+          where: { id: { in: refund.items.map((item) => item.orderItemId) } },
+          select: { id: true, productName: true },
+        }),
+        prisma.orderRefund.aggregate({
+          where: {
+            orderId: id,
+            status: { notIn: ["FAILED", "CANCELED"] },
+          },
+          _sum: { amountCents: true },
+        }),
+      ]);
+      const nameByItemId = new Map(orderItems.map((item) => [item.id, item.productName]));
+      const kind = determineCancellationEmailKind({
+        orderTotalCents: refund.order.totalCents,
+        totalRefundedCents: refundedAggregate._sum.amountCents ?? refund.amountCents,
+      });
+      const emailResult = await sendOrderCancellationEmail({
+        kind,
+        order: refund.order,
+        refundId: refund.id,
+        refundAmountCents: refund.amountCents,
+        reason: refund.reason,
+        cancelledItems: refund.items.map((item) => ({
+          name: nameByItemId.get(item.orderItemId) ?? "Artikel",
+          quantity: item.quantity,
+        })),
+      });
+      cancellationEmailStatus = emailResult.status;
+    }
+
     revalidatePath(`/admin/bestellingen/${id}`);
     revalidatePath("/admin/bestellingen");
     revalidatePath("/nl/zakelijk");
@@ -83,6 +120,7 @@ export async function POST(
         amountCents: refund.amountCents,
         status: refund.status,
       },
+      cancellationEmailStatus,
     });
   } catch (error) {
     if (error instanceof OrderRefundError) {

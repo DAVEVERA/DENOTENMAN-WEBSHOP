@@ -33,7 +33,50 @@ export function storefrontCategoryName(
   canonicalSlug: string,
   translatedName: string
 ): string {
-  return canonicalSlug === "acties" ? "Kiloknallers" : translatedName;
+  return canonicalSlug === "acties" || canonicalSlug === "kiloknallers"
+    ? "Kiloknallers"
+    : translatedName;
+}
+
+export function isKiloknallersNavCategory(
+  category: Pick<NavigationCategoryDto, "canonicalSlug" | "type">
+): boolean {
+  return (
+    category.type === "PROMOTIONAL" ||
+    category.canonicalSlug === "acties" ||
+    category.canonicalSlug === "kiloknallers"
+  );
+}
+
+export function resolveKiloknallersNavCategory(
+  categories: NavigationCategoryDto[],
+  promotional?: NavigationCategoryDto
+): NavigationCategoryDto {
+  if (promotional) {
+    return {
+      ...promotional,
+      name: storefrontCategoryName(promotional.canonicalSlug, promotional.name),
+    };
+  }
+
+  const matched = categories.find((category) => isKiloknallersNavCategory(category));
+  if (matched) {
+    return {
+      ...matched,
+      name: storefrontCategoryName(matched.canonicalSlug, matched.name),
+    };
+  }
+
+  return {
+    id: "kiloknallers",
+    canonicalSlug: "acties",
+    slug: "acties",
+    name: "Kiloknallers",
+    description: null,
+    type: "PROMOTIONAL",
+    parentId: null,
+    children: [],
+  };
 }
 
 /** Build one locale-correct navigation tree from the Prisma Category graph. */
@@ -69,10 +112,10 @@ export function buildCategoryNavigation(
     .filter((source) => source.parentId === null || !nodes.has(source.parentId))
     .map((source) => nodes.get(source.id))
     .filter((category): category is NavigationCategoryDto => category !== undefined);
-  const promotional = roots.find((category) => category.type === "PROMOTIONAL");
+  const promotional = roots.find((category) => isKiloknallersNavCategory(category));
 
   return {
-    categories: roots.filter((category) => category.type !== "PROMOTIONAL"),
+    categories: roots.filter((category) => category.id !== promotional?.id),
     promotional,
   };
 }

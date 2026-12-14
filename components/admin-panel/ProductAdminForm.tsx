@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
-import { EyeOff, Globe2, Plus, Save, Sparkles, Trash2, Undo2 } from "lucide-react";
+import { ArrowDown, ArrowUp, EyeOff, Globe2, Plus, Save, Sparkles, Star, Trash2, Undo2 } from "lucide-react";
 import { LoadingIndicator } from "@/components/ui/LoadingIndicator";
 import {
   ProductTranslationsEditor,
@@ -15,8 +15,19 @@ import {
   type NutritionValues,
 } from "@/components/admin-panel/NutritionEditor";
 import { ProductImageStudio } from "@/components/admin-panel/ProductImageStudio";
+import {
+  addCategoryPathToAssignments,
+  extractAssignedCategoryLeaves,
+  formatCategoryBreadcrumb,
+  normalizeAdminCategoryAssignments,
+  removeCategoryPathFromAssignments,
+  setPrimaryCategoryInAssignments,
+  updateCategorySortOrderInAssignments,
+  type AdminCategoryAssignment,
+  type AdminCategoryOption,
+} from "@/lib/admin-product-categories";
 
-type CategoryOption = { id: string; name: string; parentId: string | null };
+type CategoryOption = AdminCategoryOption;
 type ProductOption = { id: string; name: string };
 type Variant = {
   clientKey: string;
@@ -33,7 +44,7 @@ type Variant = {
   stock: string;
 };
 type ImageData = { id: string; url: string; alt: string; isPrimary: boolean; sortOrder: number };
-type CategoryAssignment = { categoryId: string; isPrimary: boolean; sortOrder: number };
+type CategoryAssignment = AdminCategoryAssignment;
 type InitialProduct = {
   version?: string;
   sku: string;
@@ -217,29 +228,7 @@ export function normalizeCategoryAssignments(
   assignments: CategoryAssignment[],
   categoryOptions: CategoryOption[],
 ): CategoryAssignment[] {
-  if (assignments.length === 0) return assignments;
-  if (assignments.filter((assignment) => assignment.isPrimary).length === 1) return assignments;
-
-  const parents = new Map(categoryOptions.map((category) => [category.id, category.parentId]));
-  const depth = (categoryId: string) => {
-    const visited = new Set<string>();
-    let current: string | null | undefined = categoryId;
-    let result = 0;
-    while (current && !visited.has(current)) {
-      visited.add(current);
-      current = parents.get(current);
-      if (current) result += 1;
-    }
-    return result;
-  };
-  const primary = assignments.reduce((deepest, assignment) =>
-    depth(assignment.categoryId) > depth(deepest.categoryId) ? assignment : deepest
-  );
-
-  return assignments.map((assignment) => ({
-    ...assignment,
-    isPrimary: assignment.categoryId === primary.categoryId,
-  }));
+  return normalizeAdminCategoryAssignments(assignments, categoryOptions);
 }
 
 export const VISIBILITY_UNDO_WINDOW_MS = 10_000;
@@ -331,13 +320,18 @@ export function ProductAdminForm({ mode, productId, initial, categories, product
     expiresAt: number;
   } | null>(null);
 
-  const selectedMainId = categoryAssignments.find((item) => !categories.find((category) => category.id === item.categoryId)?.parentId)?.categoryId ?? "";
-  const selectedSubId = categoryAssignments.find((item) => categories.find((category) => category.id === item.categoryId)?.parentId === selectedMainId)?.categoryId ?? "";
-  const selectedGroupId = categoryAssignments.find((item) => categories.find((category) => category.id === item.categoryId)?.parentId === selectedSubId)?.categoryId ?? "";
-  const primaryCategory = categoryAssignments.find((item) => item.isPrimary) ?? categoryAssignments[0];
+  const [pickerMainId, setPickerMainId] = useState("");
+  const [pickerSubId, setPickerSubId] = useState("");
+  const [pickerGroupId, setPickerGroupId] = useState("");
+  const [categoryNotice, setCategoryNotice] = useState<string | null>(null);
+
   const mainCategories = categories.filter((item) => !item.parentId);
-  const subCategories = categories.filter((item) => item.parentId === selectedMainId);
-  const productGroups = categories.filter((item) => item.parentId === selectedSubId);
+  const subCategories = categories.filter((item) => item.parentId === pickerMainId);
+  const productGroups = categories.filter((item) => item.parentId === pickerSubId);
+  const assignedCategoryLeaves = useMemo(
+    () => extractAssignedCategoryLeaves(categoryAssignments, categories),
+    [categoryAssignments, categories]
+  );
   const availableRecommendations = useMemo(() => productOptions.filter((item) => item.id !== productId), [productOptions, productId]);
   const currentFingerprint = useMemo(
     () => productDraftFingerprint(product, translations, nutrition, categoryAssignments, categoryPlacementMode),
@@ -361,6 +355,17 @@ export function ProductAdminForm({ mode, productId, initial, categories, product
   function setVariant(key: string, field: keyof Variant, value: Variant[keyof Variant]) {
     setStatus("idle");
     setProduct((current) => ({ ...current, variants: current.variants.map((variant) => variant.clientKey === key ? { ...variant, [field]: value } : variant) }));
+  }
+  function moveVariant(index: number, direction: -1 | 1) {
+    const targetIndex = index + direction;
+    if (targetIndex < 0 || targetIndex >= product.variants.length) return;
+    setStatus("idle");
+    setProduct((current) => {
+      const next = [...current.variants];
+      const [moved] = next.splice(index, 1);
+      next.splice(targetIndex, 0, moved);
+      return { ...current, variants: next };
+    });
   }
   function removeVariant(variant: Variant) {
     setStatus("idle");
@@ -497,19 +502,48 @@ export function ProductAdminForm({ mode, productId, initial, categories, product
     }
   }
 
-  function setCategorySelection(mainId: string, subId = "", groupId = "") {
-    const ids = [mainId, subId, groupId].filter(Boolean);
-    const primaryId = groupId || subId || mainId;
-    const next = ids.map((categoryId, index) => {
-      const previous = categoryAssignments.find((item) => item.categoryId === categoryId);
-      return {
-        categoryId,
-        isPrimary: categoryId === primaryId,
-        sortOrder: previous?.sortOrder ?? index,
-      };
-    });
+  function applyCategoryAssignments(next: CategoryAssignment[]) {
+    setStatus("idle");
+    setCategoryNotice(null);
     setCategoryAssignments(next);
-    setField("categoryIds", ids);
+    setField("categoryIds", next.map((item) => item.categoryId));
+  }
+
+  function addPickedCategory() {
+    const targetId = pickerGroupId || pickerSubId || pickerMainId;
+    if (!targetId) return;
+    const result = addCategoryPathToAssignments(categoryAssignments, targetId, categories);
+    if (result.limitExceeded) {
+      setCategoryNotice("Maximaal aantal gekoppelde categorieën bereikt.");
+      return;
+    }
+    applyCategoryAssignments(result.assignments);
+    setPickerMainId("");
+    setPickerSubId("");
+    setPickerGroupId("");
+  }
+
+  function removeAssignedCategory(leafCategoryId: string) {
+    applyCategoryAssignments(
+      removeCategoryPathFromAssignments(categoryAssignments, leafCategoryId, categories)
+    );
+  }
+
+  function makePrimaryCategory(leafCategoryId: string) {
+    applyCategoryAssignments(
+      setPrimaryCategoryInAssignments(categoryAssignments, leafCategoryId)
+    );
+  }
+
+  function setCategoryPosition(leafCategoryId: string, sortOrder: number, prioritizePosition = false) {
+    if (prioritizePosition) {
+      setCategoryPlacementMode("manual");
+    }
+    applyCategoryAssignments(
+      updateCategorySortOrderInAssignments(categoryAssignments, leafCategoryId, sortOrder, categories, {
+        prioritizePosition,
+      })
+    );
   }
 
   async function persistProduct(
@@ -643,10 +677,14 @@ export function ProductAdminForm({ mode, productId, initial, categories, product
           id: body.variants?.find((saved) => saved.sku === variant.sku)?.id ?? variant.id,
         })),
       };
+      const savedCategoryAssignments = categoryAssignments.map(
+        ({ categoryId, isPrimary, sortOrder }) => ({ categoryId, isPrimary, sortOrder })
+      );
+      setCategoryAssignments(savedCategoryAssignments);
       setTranslations(savedTranslations);
       setProduct(savedProduct);
       setSavedFingerprint(
-        productDraftFingerprint(savedProduct, savedTranslations, nutrition, categoryAssignments, categoryPlacementMode)
+        productDraftFingerprint(savedProduct, savedTranslations, nutrition, savedCategoryAssignments, categoryPlacementMode)
       );
       setUndoVisibility(initiatedByVisibility && body.undoToken ? {
         isActive: previousIsActive,
@@ -783,21 +821,184 @@ export function ProductAdminForm({ mode, productId, initial, categories, product
       onChange={updateTranslation}
     />
 
-    <section className="rounded-panel border border-border bg-surface p-4 shadow-card sm:p-6"><h2 className="text-heading-md text-text">Prijs en indeling</h2><div className="mt-5 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-      <label className={labelClass}>Normale basisprijs (€)<input inputMode="decimal" value={product.basePriceEuro} onChange={(e) => setField("basePriceEuro", e.target.value)} className={inputClass} /></label>
-      <label className={labelClass}>Actieprijs (€) <span className="font-normal text-muted">optioneel</span><input inputMode="decimal" value={product.salePriceEuro} onChange={(e) => setField("salePriceEuro", e.target.value)} className={inputClass} /></label>
-      <label className={labelClass}>Eenheid<select value={product.unit} onChange={(e) => setField("unit", e.target.value as InitialProduct["unit"])} className={inputClass}><option value="WEIGHT">Gewicht (gram)</option><option value="VOLUME">Inhoud (ml)</option></select></label>
-      <label className={labelClass}>Hoofdcategorie<select value={selectedMainId} onChange={(e) => setCategorySelection(e.target.value)} className={inputClass}><option value="">Geen</option>{mainCategories.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
-      <label className={labelClass}>Subcategorie<select value={selectedSubId} onChange={(e) => setCategorySelection(selectedMainId, e.target.value)} disabled={!selectedMainId} className={inputClass}><option value="">Geen</option>{subCategories.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
-      <label className={labelClass}>Productgroep<select value={selectedGroupId} onChange={(e) => setCategorySelection(selectedMainId, selectedSubId, e.target.value)} disabled={!selectedSubId} className={inputClass}><option value="">Geen</option>{productGroups.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
-      <label className={labelClass}>Plaatsing<select value={categoryPlacementMode} onChange={(e) => setCategoryPlacementMode(e.target.value as typeof categoryPlacementMode)} className={inputClass}><option value="auto">Slim automatisch achteraan</option><option value="manual">Handmatige positie</option></select><span className="mt-1 block font-normal text-muted">Automatisch voorkomt dat een nieuw product boven bestaande producten terechtkomt.</span></label>
-      <label className={labelClass}>Positie binnen productgroep<input type="number" min="0" value={primaryCategory?.sortOrder ?? 0} disabled={categoryPlacementMode === "auto"} onChange={(e) => setCategoryAssignments((items) => items.map((item) => item.isPrimary ? { ...item, sortOrder: Math.max(0, Number(e.target.value) || 0) } : item))} className={inputClass} /><span className="mt-1 block font-normal text-muted">Lager staat eerder; kies handmatig om dit veld te wijzigen.</span></label>
-    </div></section>
+    <section className="rounded-panel border border-border bg-surface p-4 shadow-card sm:p-6">
+      <h2 className="text-heading-md text-text">Prijs en indeling</h2>
+      <div className="mt-5 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+        <label className={labelClass}>Normale basisprijs (€)<input inputMode="decimal" value={product.basePriceEuro} onChange={(e) => setField("basePriceEuro", e.target.value)} className={inputClass} /></label>
+        <label className={labelClass}>Actieprijs (€) <span className="font-normal text-muted">optioneel</span><input inputMode="decimal" value={product.salePriceEuro} onChange={(e) => setField("salePriceEuro", e.target.value)} className={inputClass} /></label>
+        <label className={labelClass}>Eenheid<select value={product.unit} onChange={(e) => setField("unit", e.target.value as InitialProduct["unit"])} className={inputClass}><option value="WEIGHT">Gewicht (gram)</option><option value="VOLUME">Inhoud (ml)</option></select></label>
+      </div>
+
+      <div className="mt-6 border-t border-border pt-6">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <h3 className="text-heading-sm text-text">Categorieën en positie</h3>
+            <p className="mt-1 text-body-sm text-muted">
+              Koppel een product aan één of meerdere categorieën (bijvoorbeeld Kiloknallers én Notenmixen) en bepaal per categorie de volgorde.
+            </p>
+          </div>
+          <label className={`${labelClass} w-full sm:w-64`}>
+            Plaatsing
+            <select
+              value={categoryPlacementMode}
+              onChange={(e) => {
+                setStatus("idle");
+                setCategoryPlacementMode(e.target.value as typeof categoryPlacementMode);
+              }}
+              className={inputClass}
+            >
+              <option value="auto">Slim automatisch achteraan</option>
+              <option value="manual">Handmatige positie</option>
+            </select>
+          </label>
+        </div>
+
+        <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          <label className={labelClass}>
+            Hoofdcategorie
+            <select
+              value={pickerMainId}
+              onChange={(e) => {
+                setPickerMainId(e.target.value);
+                setPickerSubId("");
+                setPickerGroupId("");
+              }}
+              className={inputClass}
+            >
+              <option value="">Kies hoofdcategorie</option>
+              {mainCategories.map((item) => (
+                <option key={item.id} value={item.id}>{item.name}</option>
+              ))}
+            </select>
+          </label>
+          <label className={labelClass}>
+            Subcategorie
+            <select
+              value={pickerSubId}
+              onChange={(e) => {
+                setPickerSubId(e.target.value);
+                setPickerGroupId("");
+              }}
+              disabled={!pickerMainId || subCategories.length === 0}
+              className={inputClass}
+            >
+              <option value="">Geen</option>
+              {subCategories.map((item) => (
+                <option key={item.id} value={item.id}>{item.name}</option>
+              ))}
+            </select>
+          </label>
+          <label className={labelClass}>
+            Productgroep
+            <select
+              value={pickerGroupId}
+              onChange={(e) => setPickerGroupId(e.target.value)}
+              disabled={!pickerSubId || productGroups.length === 0}
+              className={inputClass}
+            >
+              <option value="">Geen</option>
+              {productGroups.map((item) => (
+                <option key={item.id} value={item.id}>{item.name}</option>
+              ))}
+            </select>
+          </label>
+          <div className="flex items-end">
+            <button
+              type="button"
+              onClick={addPickedCategory}
+              disabled={!pickerMainId}
+              className="inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-button bg-accent px-4 font-semibold text-contrast disabled:opacity-50"
+            >
+              <Plus className="h-4 w-4" aria-hidden="true" />
+              Categorie toevoegen
+            </button>
+          </div>
+        </div>
+
+        {categoryNotice ? (
+          <p role="status" className="mt-2 text-body-sm font-semibold text-red-700">
+            {categoryNotice}
+          </p>
+        ) : null}
+
+        <div className="mt-4 space-y-2">
+          {assignedCategoryLeaves.length === 0 ? (
+            <p className="rounded-card border border-dashed border-border bg-background px-4 py-3 text-body-sm text-muted">
+              Nog geen categorie gekoppeld. Kies hierboven een categorie en klik op ‘Categorie toevoegen’.
+            </p>
+          ) : (
+            assignedCategoryLeaves.map((assignment) => {
+              const breadcrumb = formatCategoryBreadcrumb(assignment.categoryId, categories);
+              return (
+                <div
+                  key={assignment.categoryId}
+                  className="flex flex-col gap-3 rounded-card border border-border bg-background p-3 sm:flex-row sm:items-center sm:justify-between"
+                >
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-semibold text-text">{breadcrumb}</span>
+                      {assignment.isPrimary ? (
+                        <span className="inline-flex items-center gap-1 rounded-full bg-accent/20 px-2.5 py-0.5 text-xs font-bold text-text">
+                          <Star className="h-3.5 w-3.5" aria-hidden="true" />
+                          Primair
+                        </span>
+                      ) : null}
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <label className="inline-flex items-center gap-2 text-body-sm font-semibold text-text">
+                      <span>Positie</span>
+                      <input
+                        type="number"
+                        min="0"
+                        value={assignment.sortOrder}
+                        disabled={categoryPlacementMode === "auto"}
+                        onChange={(e) => setCategoryPosition(assignment.categoryId, Number(e.target.value) || 0, false)}
+                        aria-label={`Positie binnen ${breadcrumb}`}
+                        className="min-h-11 w-20 rounded-button border border-border bg-white px-2.5 py-1.5 text-body-sm text-text disabled:opacity-50"
+                      />
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() => setCategoryPosition(assignment.categoryId, 0, true)}
+                      className="inline-flex min-h-11 items-center rounded-button border border-border bg-surface px-3 text-body-sm font-semibold text-text hover:border-accent"
+                    >
+                      Bovenaan
+                    </button>
+                    {!assignment.isPrimary ? (
+                      <button
+                        type="button"
+                        onClick={() => makePrimaryCategory(assignment.categoryId)}
+                        className="inline-flex min-h-11 items-center rounded-button border border-border bg-surface px-3 text-body-sm font-semibold text-text hover:border-accent"
+                      >
+                        Maak primair
+                      </button>
+                    ) : null}
+                    <button
+                      type="button"
+                      onClick={() => removeAssignedCategory(assignment.categoryId)}
+                      aria-label={`Categorie ${breadcrumb} verwijderen`}
+                      className="inline-flex min-h-11 items-center gap-1.5 rounded-button border border-red-300 px-3 text-body-sm font-semibold text-red-800 hover:bg-red-50"
+                    >
+                      <Trash2 className="h-4 w-4" aria-hidden="true" />
+                      Verwijderen
+                    </button>
+                  </div>
+                </div>
+              );
+            })
+          )}
+        </div>
+        <p className="mt-2 text-body-sm text-muted">
+          Lager staat eerder (positie 0 = bovenaan). Klik op ‘Bovenaan’ of kies handmatige positie om de volgorde op de webshop te bepalen.
+        </p>
+      </div>
+    </section>
 
     <NutritionEditor values={nutrition} onChange={(values) => { setNutrition(values); setStatus("idle"); }} unit={product.unit} />
 
     <section className="rounded-panel border border-border bg-surface p-4 shadow-card sm:p-6"><div className="flex flex-wrap items-center justify-between gap-3"><div><h2 className="text-heading-md text-text">Varianten en subvarianten</h2><p className="mt-1 text-body-sm text-muted">Prijs en voorraad zijn per variant instelbaar. Verwijderen wordt pas definitief bij ‘Alles opslaan’. Varianten die in een bestelling staan blijven bewaard; zet die op ‘Niet bestelbaar’.</p></div><button type="button" onClick={() => setField("variants", [...product.variants, createEmptyVariant(product.sku)])} className="inline-flex min-h-11 items-center gap-2 rounded-button bg-accent px-4 font-semibold text-contrast"><Plus className="h-4 w-4" />Variant toevoegen</button></div>
-      <div className="mt-5 grid gap-4">{product.variants.map((variant, index) => <article key={variant.clientKey} className="rounded-card border border-border bg-background p-4"><div className="flex flex-wrap items-center justify-between gap-3"><h3 className="text-heading-sm">Variant {index + 1}</h3><div className="flex flex-wrap gap-2"><button type="button" onClick={() => setVariant(variant.clientKey, "isActive", !variant.isActive)} className={`min-h-11 rounded-full px-4 text-body-sm font-semibold ${variant.isActive ? "bg-green-100 text-green-800" : "bg-border text-muted"}`} aria-pressed={variant.isActive}>{variant.isActive ? "Bestelbaar" : "Niet bestelbaar"}</button><button type="button" onClick={() => removeVariant(variant)} className="inline-flex min-h-11 items-center gap-2 rounded-button border border-red-300 px-4 text-body-sm font-semibold text-red-800 hover:bg-red-50" aria-label={`Variant ${variant.sku || index + 1} verwijderen`}><Trash2 className="h-4 w-4" aria-hidden="true" />Verwijderen</button></div></div><div className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+      <div className="mt-5 grid gap-4">{product.variants.map((variant, index) => <article key={variant.clientKey} className="rounded-card border border-border bg-background p-4"><div className="flex flex-wrap items-center justify-between gap-3"><h3 className="text-heading-sm">Variant {index + 1}</h3><div className="flex flex-wrap gap-2"><button type="button" onClick={() => moveVariant(index, -1)} disabled={index === 0} aria-label={`Variant ${variant.sku || index + 1} omhoog verplaatsen`} className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-button border border-border bg-surface px-3 text-body-sm font-semibold text-text hover:border-accent disabled:opacity-40"><ArrowUp className="h-4 w-4" aria-hidden="true" /></button><button type="button" onClick={() => moveVariant(index, 1)} disabled={index === product.variants.length - 1} aria-label={`Variant ${variant.sku || index + 1} omlaag verplaatsen`} className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-button border border-border bg-surface px-3 text-body-sm font-semibold text-text hover:border-accent disabled:opacity-40"><ArrowDown className="h-4 w-4" aria-hidden="true" /></button><button type="button" onClick={() => setVariant(variant.clientKey, "isActive", !variant.isActive)} className={`min-h-11 rounded-full px-4 text-body-sm font-semibold ${variant.isActive ? "bg-green-100 text-green-800" : "bg-border text-muted"}`} aria-pressed={variant.isActive}>{variant.isActive ? "Bestelbaar" : "Niet bestelbaar"}</button><button type="button" onClick={() => removeVariant(variant)} className="inline-flex min-h-11 items-center gap-2 rounded-button border border-red-300 px-4 text-body-sm font-semibold text-red-800 hover:bg-red-50" aria-label={`Variant ${variant.sku || index + 1} verwijderen`}><Trash2 className="h-4 w-4" aria-hidden="true" />Verwijderen</button></div></div><div className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
         <label className={labelClass}>SKU<input value={variant.sku} onChange={(e) => setVariant(variant.clientKey, "sku", e.target.value)} className={inputClass} /></label><label className={labelClass}>Label<input value={variant.label} onChange={(e) => setVariant(variant.clientKey, "label", e.target.value)} className={inputClass} placeholder={`${variant.weightGrams} ${product.unit === "VOLUME" ? "ml" : "g"}`} /></label><label className={labelClass}>{product.unit === "VOLUME" ? "Hoeveelheid (ml)" : "Gewicht (gram)"}<input inputMode="numeric" value={variant.weightGrams} onChange={(e) => setVariant(variant.clientKey, "weightGrams", e.target.value)} className={inputClass} /></label><label className={labelClass}>Voorraad<input inputMode="numeric" value={variant.stock} onChange={(e) => setVariant(variant.clientKey, "stock", e.target.value)} className={inputClass} /></label>
         <label className={labelClass}>Normale prijs (€)<input inputMode="decimal" value={variant.priceEuro} onChange={(e) => setVariant(variant.clientKey, "priceEuro", e.target.value)} className={inputClass} /></label><label className={labelClass}>Actieprijs (€)<input inputMode="decimal" value={variant.salePriceEuro} onChange={(e) => setVariant(variant.clientKey, "salePriceEuro", e.target.value)} className={inputClass} /></label><label className={labelClass}>Bereiding<select value={variant.preparation} onChange={(e) => setVariant(variant.clientKey, "preparation", e.target.value)} className={inputClass}><option value="RAW">Rauw</option><option value="ROASTED">Gebrand</option></select></label><label className={labelClass}>Zout<select value={variant.salting} onChange={(e) => setVariant(variant.clientKey, "salting", e.target.value)} className={inputClass}><option value="UNSALTED">Ongezouten</option><option value="SALTED">Gezouten</option></select></label><label className={labelClass}>Coating<select value={variant.coating} onChange={(e) => setVariant(variant.clientKey, "coating", e.target.value)} className={inputClass}><option value="NONE">Geen</option><option value="CHOCOLATE">Chocolade</option><option value="YOGHURT">Yoghurt</option><option value="FLAVORED">Gearomatiseerd</option></select></label>
       </div></article>)}</div>

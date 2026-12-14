@@ -1,3 +1,4 @@
+import { revalidatePath } from "next/cache";
 import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 import { z } from "zod";
@@ -6,6 +7,7 @@ import { getAdminSession } from "@/lib/admin-api-auth";
 import { recordAudit } from "@/lib/admin-audit";
 import { isSameOriginMutation } from "@/lib/admin-request-security";
 import { revalidateStorefrontBanners } from "@/lib/catalog-cache";
+import { normalizeCategoryTargetSlug } from "@/lib/marketing/banner-placement";
 
 const bannerPatchSchema = z
   .object({
@@ -73,10 +75,24 @@ export async function PATCH(
   if (input.placement !== undefined) data.placement = input.placement;
   if (input.targetPath !== undefined) data.targetPath = input.targetPath;
   if (input.slot !== undefined) data.slot = input.slot;
-  if ((data.placement ?? existing.placement) === "PAGE" && !(data.targetPath ?? existing.targetPath)) {
+  const effectivePlacement = data.placement ?? existing.placement;
+  if (effectivePlacement === "PAGE" && !(data.targetPath ?? existing.targetPath)) {
     return NextResponse.json({ error: "TARGET_PATH_REQUIRED" }, { status: 400 });
   }
-  if (data.placement && data.placement !== "PAGE") data.targetPath = null;
+  if (effectivePlacement === "CATEGORY") {
+    const rawTarget = data.targetPath !== undefined ? data.targetPath : existing.targetPath;
+    if (rawTarget) {
+      const slug = normalizeCategoryTargetSlug(rawTarget);
+      if (!slug) {
+        return NextResponse.json({ error: "INVALID_CATEGORY_PATH" }, { status: 400 });
+      }
+      data.targetPath = `/categories/${slug}`;
+    } else if (data.placement !== undefined || data.targetPath !== undefined) {
+      data.targetPath = null;
+    }
+  } else if (data.placement && data.placement !== "PAGE") {
+    data.targetPath = null;
+  }
   if (input.isActive !== undefined) data.isActive = input.isActive;
   if (input.isPublished !== undefined) data.isPublished = input.isPublished;
   if (input.sortOrder !== undefined) data.sortOrder = input.sortOrder;
@@ -114,6 +130,7 @@ export async function PATCH(
 
   try {
     revalidateStorefrontBanners();
+    revalidatePath("/admin/marketing/banners");
   } catch (error) {
     console.error("Failed to revalidate storefront banners cache", { error });
   }
@@ -145,6 +162,7 @@ export async function DELETE(
 
   try {
     revalidateStorefrontBanners();
+    revalidatePath("/admin/marketing/banners");
   } catch (error) {
     console.error("Failed to revalidate storefront banners cache", { error });
   }
