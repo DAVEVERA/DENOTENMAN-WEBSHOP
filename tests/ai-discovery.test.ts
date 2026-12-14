@@ -13,11 +13,27 @@ test("AI search crawlers can discover public pages without opening private flows
     Array.isArray(rule.userAgent) && rule.userAgent.includes("OAI-SearchBot")
   );
   assert.ok(discovery);
-  assert.deepEqual(discovery.allow, "/");
+  assert.deepEqual(discovery.allow, ["/", "/llms.txt"]);
   assert.ok(Array.isArray(discovery.disallow));
   assert.ok(discovery.disallow.includes("/admin"));
   assert.ok(discovery.disallow.includes("/api"));
   assert.ok(discovery.disallow.some((path) => path.endsWith("/cart")));
+
+  const searchEngines = rules.find((rule) =>
+    Array.isArray(rule.userAgent) && rule.userAgent.includes("Googlebot")
+  );
+  assert.ok(searchEngines);
+  assert.ok(Array.isArray(searchEngines.userAgent) && searchEngines.userAgent.includes("Bingbot"));
+  assert.deepEqual(searchEngines.allow, ["/", "/llms.txt"]);
+  assert.ok(Array.isArray(searchEngines.disallow));
+  assert.ok(searchEngines.disallow.includes("/admin"));
+
+  const seoScrapers = rules.find((rule) =>
+    Array.isArray(rule.userAgent) && rule.userAgent.includes("AhrefsBot")
+  );
+  assert.ok(seoScrapers);
+  assert.deepEqual(seoScrapers.userAgent, ["AhrefsBot", "SemrushBot", "MJ12bot", "DotBot"]);
+  assert.equal(seoScrapers.disallow, "/");
 
   const training = rules.find((rule) =>
     Array.isArray(rule.userAgent) && rule.userAgent.includes("GPTBot")

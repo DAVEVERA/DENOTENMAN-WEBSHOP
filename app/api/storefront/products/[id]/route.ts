@@ -19,7 +19,9 @@ export async function GET(
     }
 
     return Response.json(product, {
-      headers: { "Cache-Control": "no-store" },
+      headers: {
+        "Cache-Control": "public, s-maxage=300, stale-while-revalidate=600",
+      },
     });
   } catch (error) {
     console.error("Failed to load storefront quick view", { id, locale, error });

@@ -1,5 +1,10 @@
 import { revalidatePath } from "next/cache";
 import { NextResponse, type NextRequest } from "next/server";
+import {
+  CATALOG_CACHE_TAG,
+  CATALOG_PRODUCTS_TAG,
+  revalidateCatalogTags,
+} from "@/lib/catalog-cache";
 import { z } from "zod";
 import { hasAdminSession } from "@/lib/admin-api-auth";
 import {
@@ -67,6 +72,7 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
       const slug = snapshot.translations.find((translation) => translation.locale === update.locale)?.slug;
       if (slug) revalidatePath(buildProductRevalidationPath(update.locale, slug));
     }
+    revalidateCatalogTags([CATALOG_CACHE_TAG, CATALOG_PRODUCTS_TAG]);
     revalidatePath(`/admin/producten/${id}`);
     revalidatePath(`/admin/producten/${id}/audit`);
 

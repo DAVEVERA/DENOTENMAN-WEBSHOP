@@ -18,6 +18,17 @@ export default function robots(): MetadataRoute.Robots {
   return {
     rules: [
       {
+        userAgent: ["Googlebot", "Bingbot"],
+        allow: ["/", LLMS_TXT],
+        disallow,
+      },
+      {
+        // Aggressive SEO scrapers generate heavy database and bandwidth load
+        // without bringing customer traffic.
+        userAgent: ["AhrefsBot", "SemrushBot", "MJ12bot", "DotBot"],
+        disallow: "/",
+      },
+      {
         userAgent: ["OAI-SearchBot", "ChatGPT-User", "Claude-SearchBot", "Claude-User"],
         allow: ["/", LLMS_TXT],
         disallow,

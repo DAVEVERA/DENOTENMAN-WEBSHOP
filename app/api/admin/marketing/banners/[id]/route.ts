@@ -5,6 +5,7 @@ import { prisma } from "@/lib/prisma";
 import { getAdminSession } from "@/lib/admin-api-auth";
 import { recordAudit } from "@/lib/admin-audit";
 import { isSameOriginMutation } from "@/lib/admin-request-security";
+import { revalidateStorefrontBanners } from "@/lib/catalog-cache";
 
 const bannerPatchSchema = z
   .object({
@@ -111,6 +112,12 @@ export async function PATCH(
     return banner;
   });
 
+  try {
+    revalidateStorefrontBanners();
+  } catch (error) {
+    console.error("Failed to revalidate storefront banners cache", { error });
+  }
+
   return NextResponse.json({ ok: true, banner: updated });
 }
 
@@ -135,6 +142,12 @@ export async function DELETE(
     await tx.marketingBanner.delete({ where: { id } });
     await recordAudit(tx, admin, "MarketingBanner", id, "DELETE", existing, null);
   });
+
+  try {
+    revalidateStorefrontBanners();
+  } catch (error) {
+    console.error("Failed to revalidate storefront banners cache", { error });
+  }
 
   return NextResponse.json({ ok: true });
 }

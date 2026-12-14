@@ -1,4 +1,9 @@
 import { revalidatePath } from "next/cache";
+import {
+  CATALOG_CACHE_TAG,
+  CATALOG_PRODUCTS_TAG,
+  revalidateCatalogTags,
+} from "@/lib/catalog-cache";
 import { prisma } from "@/lib/prisma";
 import { buildProductIndexNowUrls, scheduleIndexNowUrls } from "@/lib/indexnow";
 import { BASE_URL } from "@/lib/routes";
@@ -39,4 +44,5 @@ export async function revalidateProductImageStorefront(productId: string): Promi
   // Product imagery appears on product pages, home, categories, recommendations,
   // metadata and JSON-LD. Root-layout invalidation deliberately covers all of them.
   revalidatePath("/", "layout");
+  revalidateCatalogTags([CATALOG_CACHE_TAG, CATALOG_PRODUCTS_TAG]);
 }

@@ -1,5 +1,11 @@
 import { revalidatePath, revalidateTag } from "next/cache";
 import {
+  CATALOG_CACHE_TAG,
+  CATALOG_CATEGORIES_TAG,
+  CATALOG_PRODUCTS_TAG,
+  revalidateCatalogTags,
+} from "@/lib/catalog-cache";
+import {
   productRevalidationPaths,
   type ProductRevalidationInput,
 } from "@/lib/product-visibility";
@@ -19,6 +25,11 @@ export function revalidateProductStorefront(
     // atomically. Calling revalidatePath once per localized URL made the save
     // response needlessly slow and could leave only part of the storefront fresh.
     revalidatePath("/", "layout");
+    revalidateCatalogTags([
+      CATALOG_CACHE_TAG,
+      CATALOG_PRODUCTS_TAG,
+      CATALOG_CATEGORIES_TAG,
+    ]);
     revalidateTag("google-merchant-products", "max");
   } catch (error) {
     console.error("Failed to revalidate product storefront", {

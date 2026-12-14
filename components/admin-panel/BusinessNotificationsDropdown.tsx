@@ -7,6 +7,10 @@ import { Bell, X } from "lucide-react";
 type Notification = { id: string; summary: string; createdAt: string; companyName: string; href: string; unread: boolean };
 type Inbox = { unreadCount: number; events: Notification[] };
 
+const POLL_INTERVAL_MS = 5 * 60_000;
+const INACTIVITY_TIMEOUT_MS = 15 * 60_000;
+const ACTIVITY_EVENTS = ["pointerdown", "keydown", "scroll", "touchstart", "focus"] as const;
+
 export function BusinessNotificationsDropdown() {
   const [open, setOpen] = useState(false);
   const [inbox, setInbox] = useState<Inbox | null>(null);
@@ -16,11 +20,16 @@ export function BusinessNotificationsDropdown() {
   const rootRef = useRef<HTMLDivElement>(null);
   const buttonRef = useRef<HTMLButtonElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
+  const lastLoadedAtRef = useRef(0);
   const panelId = useId();
 
   useEffect(() => {
     let active = true;
     let controller: AbortController | undefined;
+    let pollInterval: number | undefined;
+    let idleTimeout: number | undefined;
+    let isIdle = false;
+
     async function load() {
       controller?.abort();
       const request = new AbortController();
@@ -30,15 +39,97 @@ export function BusinessNotificationsDropdown() {
         if (!response.ok) throw new Error();
         const data: Inbox = await response.json();
         if (!Array.isArray(data.events) || typeof data.unreadCount !== "number") throw new Error();
-        if (active && !request.signal.aborted) { setInbox(data); setError(null); }
+        if (active && !request.signal.aborted) {
+          lastLoadedAtRef.current = Date.now();
+          setInbox(data);
+          setError(null);
+        }
       } catch {
         if (active && !request.signal.aborted) setError("Meldingen laden is niet gelukt. Probeer het opnieuw.");
       }
     }
-    void load();
-    const interval = window.setInterval(load, 60_000);
-    window.addEventListener("business-events-read", load);
-    return () => { active = false; controller?.abort(); window.clearInterval(interval); window.removeEventListener("business-events-read", load); };
+
+    function stopPolling() {
+      if (pollInterval !== undefined) {
+        window.clearInterval(pollInterval);
+        pollInterval = undefined;
+      }
+    }
+
+    function startPolling() {
+      if (pollInterval !== undefined || isIdle || document.visibilityState !== "visible") return;
+      pollInterval = window.setInterval(() => {
+        if (document.visibilityState === "visible" && !isIdle) {
+          void load();
+        } else {
+          stopPolling();
+        }
+      }, POLL_INTERVAL_MS);
+    }
+
+    function resetIdleTimer() {
+      if (idleTimeout !== undefined) window.clearTimeout(idleTimeout);
+      idleTimeout = window.setTimeout(() => {
+        isIdle = true;
+        stopPolling();
+      }, INACTIVITY_TIMEOUT_MS);
+    }
+
+    function handleActivity() {
+      const wasIdle = isIdle;
+      isIdle = false;
+      resetIdleTimer();
+      if (document.visibilityState === "visible") {
+        startPolling();
+        if (wasIdle && Date.now() - lastLoadedAtRef.current >= POLL_INTERVAL_MS) {
+          void load();
+        }
+      }
+    }
+
+    function handleVisibilityChange() {
+      if (document.visibilityState === "visible") {
+        if (!isIdle) {
+          startPolling();
+          if (Date.now() - lastLoadedAtRef.current >= POLL_INTERVAL_MS) {
+            void load();
+          }
+        }
+      } else {
+        stopPolling();
+        controller?.abort();
+      }
+    }
+
+    function handleReadEvent() {
+      void load();
+    }
+
+    if (document.visibilityState === "visible") {
+      if (open || refresh > 0 || lastLoadedAtRef.current === 0) {
+        void load();
+      }
+      resetIdleTimer();
+      startPolling();
+    }
+
+    document.addEventListener("visibilitychange", handleVisibilityChange);
+    window.addEventListener("business-events-read", handleReadEvent);
+    for (const eventName of ACTIVITY_EVENTS) {
+      window.addEventListener(eventName, handleActivity, { passive: true });
+    }
+
+    return () => {
+      active = false;
+      controller?.abort();
+      stopPolling();
+      if (idleTimeout !== undefined) window.clearTimeout(idleTimeout);
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
+      window.removeEventListener("business-events-read", handleReadEvent);
+      for (const eventName of ACTIVITY_EVENTS) {
+        window.removeEventListener(eventName, handleActivity);
+      }
+    };
   }, [open, refresh]);
 
   useEffect(() => {

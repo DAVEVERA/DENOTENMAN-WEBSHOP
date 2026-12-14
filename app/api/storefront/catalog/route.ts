@@ -32,7 +32,9 @@ export async function GET(request: Request) {
     });
 
     return Response.json(page, {
-      headers: { "Cache-Control": "no-store" },
+      headers: {
+        "Cache-Control": "public, s-maxage=300, stale-while-revalidate=600",
+      },
     });
   } catch (error) {
     console.error("Failed to load storefront catalog page", { locale, offset, error });

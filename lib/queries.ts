@@ -1,4 +1,10 @@
 import { cache } from "react";
+import {
+  CATALOG_CACHE_TAG,
+  CATALOG_CATEGORIES_TAG,
+  CATALOG_PRODUCTS_TAG,
+  withCatalogCache,
+} from "@/lib/catalog-cache";
 import { withProductPromotions, type ProductPromotionDto } from "@/lib/promotions/storefront";
 import { prisma } from "@/lib/prisma";
 import { defaultLocale, type Locale } from "@/lib/i18n";
@@ -574,10 +580,38 @@ function toCategoryDto(
   };
 }
 
-export const getProductBySlug = cache(async function getProductBySlug(
-  slug: string,
-  locale: Locale
-): Promise<ProductDetailDto | null> {
+function toDate(value: Date | string): Date {
+  return value instanceof Date ? value : new Date(value);
+}
+
+function hydrateProductSummary<T extends { updatedAt: Date }>(product: T): T {
+  return { ...product, updatedAt: toDate(product.updatedAt) };
+}
+
+function hydrateCategoryWithProducts(
+  category: CategoryWithProductsDto | null
+): CategoryWithProductsDto | null {
+  if (!category) return null;
+  return {
+    ...category,
+    updatedAt: toDate(category.updatedAt),
+    products: category.products.map(hydrateProductSummary),
+    children: category.children.map((child) => ({
+      ...child,
+      updatedAt: toDate(child.updatedAt),
+    })),
+  };
+}
+
+function hydrateSlugEntries<T extends { updatedAt: Date }>(entries: T[]): T[] {
+  return entries.map((entry) => ({ ...entry, updatedAt: toDate(entry.updatedAt) }));
+}
+
+const getCachedProductBySlug = withCatalogCache(
+  async function loadProductBySlug(
+    slug: string,
+    locale: Locale
+  ): Promise<ProductDetailDto | null> {
   const translation = await prisma.productTranslation.findUnique({
     where: { locale_slug: { locale, slug } },
     select: { productId: true },
@@ -688,12 +722,24 @@ export const getProductBySlug = cache(async function getProductBySlug(
     recommendations: recommendationSummaries,
     faqs,
   };
-});
+  },
+  ["catalog-product-by-slug-v1"],
+  [CATALOG_CACHE_TAG, CATALOG_PRODUCTS_TAG]
+);
 
-export async function getCategory(
+export const getProductBySlug = cache(async function getProductBySlug(
   slug: string,
   locale: Locale
-): Promise<CategoryWithProductsDto | null> {
+): Promise<ProductDetailDto | null> {
+  const result = await getCachedProductBySlug(slug, locale);
+  return result ? hydrateProductSummary(result) : null;
+});
+
+const getCachedCategory = withCatalogCache(
+  async function loadCategory(
+    slug: string,
+    locale: Locale
+  ): Promise<CategoryWithProductsDto | null> {
   const translation = await prisma.categoryTranslation.findUnique({
     where: { locale_slug: { locale, slug } },
     include: {
@@ -767,9 +813,19 @@ export async function getCategory(
       .filter((child): child is CategoryDto => child !== undefined),
     slugsByLocale: toSlugsByLocale(category.translations),
   };
+  },
+  ["catalog-category-v1"],
+  [CATALOG_CACHE_TAG, CATALOG_CATEGORIES_TAG, CATALOG_PRODUCTS_TAG]
+);
+
+export async function getCategory(
+  slug: string,
+  locale: Locale
+): Promise<CategoryWithProductsDto | null> {
+  return hydrateCategoryWithProducts(await getCachedCategory(slug, locale));
 }
 
-export const getMainCategories = cache(
+const getCachedMainCategories = withCatalogCache(
   async (locale: Locale): Promise<MainCategoryDto[]> => {
     const categories = await prisma.category.findMany({
       where: { isActive: true, parentId: null },
@@ -797,10 +853,17 @@ export const getMainCategories = cache(
         };
       })
       .filter((category): category is MainCategoryDto => category !== undefined);
-  }
+  },
+  ["catalog-main-categories-v1"],
+  [CATALOG_CACHE_TAG, CATALOG_CATEGORIES_TAG]
 );
 
-export const getCategoryNavigation = cache(
+export const getMainCategories = cache(
+  async (locale: Locale): Promise<MainCategoryDto[]> =>
+    getCachedMainCategories(locale)
+);
+
+const getCachedCategoryNavigation = withCatalogCache(
   async (locale: Locale): Promise<CategoryNavigationDto> => {
     const categories = await prisma.category.findMany({
       where: {
@@ -832,23 +895,31 @@ export const getCategoryNavigation = cache(
       );
 
     return buildCategoryNavigation(localized);
-  }
+  },
+  ["catalog-category-navigation-v1"],
+  [CATALOG_CACHE_TAG, CATALOG_CATEGORIES_TAG]
 );
 
-export async function getCatalogProducts(
-  locale: Locale,
-  request: CatalogRequest = {}
-): Promise<CatalogPageDto> {
-  const query = request.query?.trim().slice(0, 100) ?? "";
-  const filters = normalizeCatalogFilterValues(request.filters);
-  const sort = normalizeCatalogSort(request.sort ?? defaultCatalogSort);
+export const getCategoryNavigation = cache(
+  async (locale: Locale): Promise<CategoryNavigationDto> =>
+    getCachedCategoryNavigation(locale)
+);
+
+const getCachedCatalogProducts = withCatalogCache(
+  async function loadCatalogProducts(
+    locale: Locale,
+    query: string,
+    filtersKey: string,
+    sort: CatalogSort,
+    limit: number,
+    offset: number
+  ): Promise<CatalogPageDto> {
+    const filters = filtersKey ? filtersKey.split(",") : [];
   const preparations = filters.filter((value) => preparationFilters.has(value)) as Preparation[];
   const saltings = filters.filter((value) => saltingFilters.has(value)) as Salting[];
   const coatings = filters.filter((value) => coatingFilters.has(value)) as Coating[];
   const reservedValues = new Set([...preparationFilters, ...saltingFilters, ...coatingFilters]);
   const requestedCategorySlugs = filters.filter((value) => !reservedValues.has(value));
-  const limit = Math.min(Math.max(request.limit ?? catalogPageSize, 1), catalogPageSize);
-  const offset = Math.max(request.offset ?? 0, 0);
 
   const [allCategories, selectedCategories, activeVariantFacets] = await Promise.all([
     prisma.category.findMany({
@@ -1077,12 +1148,29 @@ export async function getCatalogProducts(
   );
 
   return { products, total, categoryOptions, availableVariantFilters };
+  },
+  ["catalog-products-v1"],
+  [CATALOG_CACHE_TAG, CATALOG_PRODUCTS_TAG, CATALOG_CATEGORIES_TAG]
+);
+
+export async function getCatalogProducts(
+  locale: Locale,
+  request: CatalogRequest = {}
+): Promise<CatalogPageDto> {
+  const query = request.query?.trim().slice(0, 100) ?? "";
+  const filters = normalizeCatalogFilterValues(request.filters);
+  const sort = normalizeCatalogSort(request.sort ?? defaultCatalogSort);
+  const limit = Math.min(Math.max(request.limit ?? catalogPageSize, 1), catalogPageSize);
+  const offset = Math.max(request.offset ?? 0, 0);
+  const filtersKey = filters.join(",");
+  return getCachedCatalogProducts(locale, query, filtersKey, sort, limit, offset);
 }
 
-export async function getProductSummaryById(
-  productId: string,
-  locale: Locale
-): Promise<ProductSummaryDto | null> {
+const getCachedProductSummaryById = withCatalogCache(
+  async function loadProductSummaryById(
+    productId: string,
+    locale: Locale
+  ): Promise<ProductSummaryDto | null> {
   const product = await prisma.product.findFirst({
     where: { id: productId, isActive: true },
     include: {
@@ -1102,6 +1190,17 @@ export async function getProductSummaryById(
 
   const summary = product ? toProductSummaryDto(product, locale) : undefined;
   return summary ? (await withProductPromotions([summary], locale))[0] : null;
+  },
+  ["catalog-product-summary-by-id-v1"],
+  [CATALOG_CACHE_TAG, CATALOG_PRODUCTS_TAG]
+);
+
+export async function getProductSummaryById(
+  productId: string,
+  locale: Locale
+): Promise<ProductSummaryDto | null> {
+  const result = await getCachedProductSummaryById(productId, locale);
+  return result ? hydrateProductSummary(result) : null;
 }
 
 export type HomeLandingProductsDto = {
@@ -1113,7 +1212,7 @@ export type HomeLandingProductsDto = {
 
 const HOME_PRODUCT_LIMIT = 6;
 
-export const getHomeLandingProducts = cache(
+const getCachedHomeLandingProducts = withCatalogCache(
   async (locale: Locale): Promise<HomeLandingProductsDto> => {
     const translationLocales =
       locale === defaultLocale ? [locale] : [locale, defaultLocale];
@@ -1279,15 +1378,31 @@ export const getHomeLandingProducts = cache(
       categoryImages,
     };
   },
+  ["catalog-home-landing-products-v1"],
+  [CATALOG_CACHE_TAG, CATALOG_PRODUCTS_TAG, CATALOG_CATEGORIES_TAG]
 );
 
-export async function getFilteredProducts(
-  categorySlug: string,
-  locale: Locale,
-  filters: ProductAttributeFilter[],
-  paging?: Paging
-): Promise<ProductSummaryDto[]> {
-  const { limit, offset } = resolvePaging(paging);
+export const getHomeLandingProducts = cache(
+  async (locale: Locale): Promise<HomeLandingProductsDto> => {
+    const result = await getCachedHomeLandingProducts(locale);
+    return {
+      ...result,
+      nuts: result.nuts.map(hydrateProductSummary),
+      honey: result.honey.map(hydrateProductSummary),
+      nutButters: result.nutButters.map(hydrateProductSummary),
+    };
+  }
+);
+
+const getCachedFilteredProducts = withCatalogCache(
+  async function loadFilteredProducts(
+    categorySlug: string,
+    locale: Locale,
+    filtersJson: string,
+    limit: number,
+    offset: number
+  ): Promise<ProductSummaryDto[]> {
+    const filters: ProductAttributeFilter[] = filtersJson ? JSON.parse(filtersJson) : [];
 
   let categoryFilter: Prisma.ProductWhereInput = {};
   if (categorySlug !== "all") {
@@ -1345,6 +1460,27 @@ export async function getFilteredProducts(
       .sort((a, b) => Number(b.isActive) - Number(a.isActive)),
     locale,
   );
+  },
+  ["catalog-filtered-products-v1"],
+  [CATALOG_CACHE_TAG, CATALOG_PRODUCTS_TAG, CATALOG_CATEGORIES_TAG]
+);
+
+export async function getFilteredProducts(
+  categorySlug: string,
+  locale: Locale,
+  filters: ProductAttributeFilter[],
+  paging?: Paging
+): Promise<ProductSummaryDto[]> {
+  const { limit, offset } = resolvePaging(paging);
+  const filtersJson = filters.length > 0 ? JSON.stringify(filters) : "";
+  const result = await getCachedFilteredProducts(
+    categorySlug,
+    locale,
+    filtersJson,
+    limit,
+    offset
+  );
+  return result.map(hydrateProductSummary);
 }
 
 export async function getPageBySlug(
@@ -1438,7 +1574,8 @@ export async function getArticleBySlug(
   };
 }
 
-export async function getProductSlugs(locale: Locale): Promise<SlugEntryDto[]> {
+const getCachedProductSlugs = withCatalogCache(
+  async function loadProductSlugs(locale: Locale): Promise<SlugEntryDto[]> {
   try {
     const translations = await prisma.productTranslation.findMany({
       where: { locale, product: { isActive: true } },
@@ -1454,11 +1591,19 @@ export async function getProductSlugs(locale: Locale): Promise<SlugEntryDto[]> {
   } catch {
     return [];
   }
+  },
+  ["catalog-product-slugs-v1"],
+  [CATALOG_CACHE_TAG, CATALOG_PRODUCTS_TAG]
+);
+
+export async function getProductSlugs(locale: Locale): Promise<SlugEntryDto[]> {
+  return hydrateSlugEntries(await getCachedProductSlugs(locale));
 }
 
-export async function getProductSitemapSlugs(
-  locale: Locale
-): Promise<ProductSitemapEntryDto[]> {
+const getCachedProductSitemapSlugs = withCatalogCache(
+  async function loadProductSitemapSlugs(
+    locale: Locale
+  ): Promise<ProductSitemapEntryDto[]> {
   try {
     const translations = await prisma.productTranslation.findMany({
       where: { locale, product: { isActive: true } },
@@ -1488,9 +1633,19 @@ export async function getProductSitemapSlugs(
     console.error("Failed to load product sitemap entries", { locale, error });
     return [];
   }
+  },
+  ["catalog-product-sitemap-slugs-v1"],
+  [CATALOG_CACHE_TAG, CATALOG_PRODUCTS_TAG]
+);
+
+export async function getProductSitemapSlugs(
+  locale: Locale
+): Promise<ProductSitemapEntryDto[]> {
+  return hydrateSlugEntries(await getCachedProductSitemapSlugs(locale));
 }
 
-export async function getCategorySlugs(locale: Locale): Promise<SlugEntryDto[]> {
+const getCachedCategorySlugs = withCatalogCache(
+  async function loadCategorySlugs(locale: Locale): Promise<SlugEntryDto[]> {
   try {
     const translations = await prisma.categoryTranslation.findMany({
       where: { locale, category: { isActive: true } },
@@ -1524,6 +1679,13 @@ export async function getCategorySlugs(locale: Locale): Promise<SlugEntryDto[]> 
   } catch {
     return [];
   }
+  },
+  ["catalog-category-slugs-v1"],
+  [CATALOG_CACHE_TAG, CATALOG_CATEGORIES_TAG, CATALOG_PRODUCTS_TAG]
+);
+
+export async function getCategorySlugs(locale: Locale): Promise<SlugEntryDto[]> {
+  return hydrateSlugEntries(await getCachedCategorySlugs(locale));
 }
 
 export async function getArticleSlugs(locale: Locale): Promise<SlugEntryDto[]> {

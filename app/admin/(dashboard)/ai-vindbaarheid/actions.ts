@@ -3,6 +3,11 @@
 import { cookies } from "next/headers";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
+import {
+  CATALOG_CACHE_TAG,
+  CATALOG_PRODUCTS_TAG,
+  revalidateCatalogTags,
+} from "@/lib/catalog-cache";
 import { prisma } from "@/lib/prisma";
 import { ADMIN_SESSION_COOKIE, verifyAdminSessionToken } from "@/lib/admin-auth";
 import { canApplyMetadataFixes, metadataFixPreview, planSafeMetadataFixes } from "@/lib/ai-vindbaarheid/metadata-fixes";
@@ -86,6 +91,7 @@ export async function applySafeMetadataFixes(formData: FormData) {
     for (const translation of product.translations) {
       revalidatePath(productPath(translation.locale, translation.slug));
     }
+    revalidateCatalogTags([CATALOG_CACHE_TAG, CATALOG_PRODUCTS_TAG]);
     revalidatePath(`/admin/producten/${product.id}/audit`);
   }
   revalidatePath("/admin/ai-vindbaarheid");

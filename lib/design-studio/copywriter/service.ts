@@ -644,7 +644,9 @@ export async function applyCopywriterProposal(input: {
     // The text is already saved; a failed cache refresh must not report the save as failed.
     try {
       const { revalidatePath } = await import("next/cache");
+      const { CATALOG_CACHE_TAG, CATALOG_PRODUCTS_TAG, revalidateCatalogTags } = await import("@/lib/catalog-cache");
       revalidatePath("/", "layout");
+      revalidateCatalogTags([CATALOG_CACHE_TAG, CATALOG_PRODUCTS_TAG]);
     } catch (error) {
       console.error("CopyWriter: storefront cache refresh after apply failed", error);
     }

@@ -6,9 +6,23 @@ import { Prisma, type AdminUser, type Promotion } from "@prisma/client";
 import { getAdminSession } from "@/lib/admin-api-auth";
 import { recordAudit } from "@/lib/admin-audit";
 import { isSameOriginMutation } from "@/lib/admin-request-security";
+import {
+  CATALOG_CACHE_TAG,
+  CATALOG_PRODUCTS_TAG,
+  revalidateCatalogTags,
+} from "@/lib/catalog-cache";
 import { prisma } from "@/lib/prisma";
 import type { PromotionInput } from "./schema";
 import { clearPromotionCache } from "./store";
+
+function invalidatePromotionAndCatalogCaches() {
+  clearPromotionCache();
+  try {
+    revalidateCatalogTags([CATALOG_CACHE_TAG, CATALOG_PRODUCTS_TAG]);
+  } catch {
+    // Outside a Next.js request lifecycle (e.g. unit tests), tag revalidation is unavailable.
+  }
+}
 
 // Admin side of product promotions: guard, persistence and audit. Promotions change
 // what customers pay, so changing them is limited to owners and admins.
@@ -66,7 +80,7 @@ export async function createPromotion(admin: AdminUser, input: PromotionInput): 
     await recordAudit(tx, admin, "Promotion", promotion.id, "CREATE", null, promotion);
     return promotion;
   });
-  clearPromotionCache();
+  invalidatePromotionAndCatalogCaches();
   return created;
 }
 
@@ -83,7 +97,7 @@ export async function updatePromotion(admin: AdminUser, id: string, input: Promo
     await recordAudit(tx, admin, "Promotion", id, "UPDATE", before, promotion);
     return promotion;
   });
-  clearPromotionCache();
+  invalidatePromotionAndCatalogCaches();
   return updated;
 }
 
@@ -95,7 +109,7 @@ export async function deletePromotion(admin: AdminUser, id: string): Promise<boo
     await recordAudit(tx, admin, "Promotion", id, "DELETE", before, null);
     return true;
   });
-  clearPromotionCache();
+  invalidatePromotionAndCatalogCaches();
   return deleted;
 }
 
@@ -117,7 +131,7 @@ export async function setPromotionProduct(admin: AdminUser, id: string, productI
     await recordAudit(tx, admin, "Promotion", id, "UPDATE", before, promotion);
     return promotion;
   });
-  clearPromotionCache();
+  invalidatePromotionAndCatalogCaches();
   return updated;
 }
 

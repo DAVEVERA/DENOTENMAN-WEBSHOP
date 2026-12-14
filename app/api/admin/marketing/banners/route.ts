@@ -5,6 +5,7 @@ import { prisma } from "@/lib/prisma";
 import { getAdminSession } from "@/lib/admin-api-auth";
 import { recordAudit } from "@/lib/admin-audit";
 import { isSameOriginMutation } from "@/lib/admin-request-security";
+import { revalidateStorefrontBanners } from "@/lib/catalog-cache";
 
 const bannerInputSchema = z
   .object({
@@ -89,6 +90,12 @@ export async function POST(request: NextRequest) {
 
     return banner;
   });
+
+  try {
+    revalidateStorefrontBanners();
+  } catch (error) {
+    console.error("Failed to revalidate storefront banners cache", { error });
+  }
 
   return NextResponse.json({ ok: true, banner: created }, { status: 201 });
 }
