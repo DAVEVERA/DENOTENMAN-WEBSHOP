@@ -57,18 +57,19 @@ export default async function BusinessInformationPage({ params }: { params: Prom
   return (
     <SiteShell locale="nl" dictionary={nl} languages={{ nl: "/nl/zakelijk-worden" }}>
       <div className="bg-background">
-        <section className="relative overflow-hidden bg-[#203327] text-white">
-          <div className="absolute inset-0 opacity-25">
-            <Image src="/hero/hero-nuts-desktop.webp" alt="" fill preload sizes="100vw" className="object-cover object-center" />
-          </div>
-          <div className="absolute inset-0 bg-gradient-to-r from-[#203327] via-[#203327]/90 to-[#203327]/50" />
-          <div className="relative mx-auto max-w-6xl px-4 py-16 sm:px-6 sm:py-24">
-            <p className="text-sm font-bold uppercase tracking-[0.18em] text-[#e9cf83]">Voor bedrijven</p>
-            <h1 className="mt-4 max-w-3xl font-heading text-4xl font-bold leading-tight sm:text-6xl">Zakelijk bestellen, persoonlijk geregeld.</h1>
-            <p className="mt-6 max-w-2xl text-lg leading-relaxed text-white/90">Een assortiment dat bij jouw bedrijf past. Een vaste bestellijst die je telkens opnieuw kunt gebruiken. En direct contact met De Notenman als je iets wilt afstemmen.</p>
-            <div className="mt-8 flex flex-wrap gap-3">
-              <a href="#zakelijke-aanvraag" className="inline-flex min-h-12 items-center gap-2 rounded-button bg-accent px-6 py-3 font-heading font-bold text-contrast hover:bg-accent-hover">Bespreek de mogelijkheden <ArrowRight className="h-5 w-5" aria-hidden="true" /></a>
-              <Link href="/nl/zakelijk/inloggen" className="inline-flex min-h-12 items-center rounded-button border border-white/70 px-6 py-3 font-heading font-bold text-white hover:bg-white/10">Al klant? Log in</Link>
+        <section className="border-b border-border bg-surface">
+          <div className="mx-auto grid max-w-6xl items-center gap-8 px-4 py-12 sm:px-6 sm:py-16 lg:grid-cols-[minmax(0,1.1fr)_minmax(0,0.9fr)] lg:gap-12 lg:py-20">
+            <div>
+              <p className="text-sm font-bold uppercase tracking-[0.18em] text-accent-ink">Voor bedrijven</p>
+              <h1 className="mt-3 font-heading text-4xl font-bold leading-tight text-text sm:text-5xl lg:text-6xl">Zakelijk bestellen, persoonlijk geregeld.</h1>
+              <p className="mt-5 max-w-2xl text-body-lg leading-relaxed text-muted">Een assortiment dat bij jouw bedrijf past. Een vaste bestellijst die je telkens opnieuw kunt gebruiken. En direct contact met De Notenman als je iets wilt afstemmen.</p>
+              <div className="mt-8 flex flex-wrap gap-3">
+                <a href="#zakelijke-aanvraag" className="inline-flex min-h-12 items-center gap-2 rounded-button border border-accent bg-accent px-6 py-3 font-heading font-bold text-contrast shadow-button transition-colors duration-hover-fast hover:border-accent-hover hover:bg-accent-hover">Bespreek de mogelijkheden <ArrowRight className="h-5 w-5" aria-hidden="true" /></a>
+                <Link href="/nl/zakelijk/inloggen" className="inline-flex min-h-12 items-center rounded-button border border-border bg-background px-6 py-3 font-heading font-bold text-text transition-colors duration-hover-fast hover:border-border-hover hover:bg-surface">Al klant? Log in</Link>
+              </div>
+            </div>
+            <div className="relative aspect-[4/3] w-full overflow-hidden rounded-panel border border-border bg-background shadow-card sm:aspect-[16/10] lg:aspect-[4/3]">
+              <Image src="/hero/hero-nuts-desktop.webp" alt="Vers gebrande noten van De Notenman" fill preload sizes="(min-width: 1024px) 45vw, 100vw" className="object-cover object-center" />
             </div>
           </div>
         </section>
