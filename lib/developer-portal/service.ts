@@ -812,15 +812,21 @@ export async function processDeveloperInvoiceReminders(deps: DeveloperInvoiceDep
 }
 
 /** Open invoices for the admin banner. */
-export async function openDeveloperInvoiceSummary(): Promise<{ count: number; subtotalCents: number; vatCents: number; totalCents: number; overdue: number }> {
+export async function openDeveloperInvoiceSummary(): Promise<{ count: number; subtotalCents: number; vatCents: number; totalCents: number; overdue: number; dueToday: number }> {
   const open = await prisma.developerInvoice.findMany({ where: { status: "SENT" }, select: { subtotalCents: true, vatCents: true, totalCents: true, dueDate: true } });
-  const now = Date.now();
+  const today = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Europe/Amsterdam",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(new Date());
   return {
     count: open.length,
     subtotalCents: open.reduce((sum, invoice) => sum + invoice.subtotalCents, 0),
     vatCents: open.reduce((sum, invoice) => sum + invoice.vatCents, 0),
     totalCents: open.reduce((sum, invoice) => sum + invoice.totalCents, 0),
-    overdue: open.filter((invoice) => invoice.dueDate.getTime() < now).length,
+    overdue: open.filter((invoice) => invoice.dueDate.toISOString().slice(0, 10) < today).length,
+    dueToday: open.filter((invoice) => invoice.dueDate.toISOString().slice(0, 10) === today).length,
   };
 }
 

@@ -198,6 +198,19 @@ test("admin dashboard renders a persisted GA4 snapshot before the client refresh
   assert.doesNotMatch(workspace, /catch \{[\s\S]{0,180}EMPTY_DASHBOARD_ANALYTICS/);
 });
 
+test("admin dashboard makes a developer invoice due today unmistakable", () => {
+  const page = readFileSync("app/admin/(dashboard)/page.tsx", "utf8");
+  const service = readFileSync("lib/developer-portal/service.ts", "utf8");
+
+  assert.match(page, /role="alert"/);
+  assert.match(page, /border-red-300 bg-red-50/);
+  assert.match(page, /Openstaand bedrag:/);
+  assert.match(page, /Vandaag is de laatste dag van de betaaltermijn van 14 dagen\. Betaal de factuur vandaag\./);
+  assert.match(page, />Vandaag betalen<\/Link>/);
+  assert.match(service, /dueToday:/);
+  assert.match(service, /timeZone: "Europe\/Amsterdam"/);
+});
+
 test("a failed client refresh keeps the last valid GA4 values and timestamp", () => {
   const live = {
     ...EMPTY_DASHBOARD_ANALYTICS,
