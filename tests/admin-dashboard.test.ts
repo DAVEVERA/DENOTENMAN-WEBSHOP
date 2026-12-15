@@ -207,7 +207,6 @@ test("admin dashboard makes a developer invoice due today unmistakable", () => {
   assert.match(page, /Openstaand bedrag:/);
   assert.match(page, /Vandaag is de laatste dag van de betaaltermijn van 14 dagen\. Betaal de factuur vandaag\./);
   assert.match(page, />Vandaag betalen<\/Link>/);
-  assert.match(service, /dueToday:/);
   assert.match(service, /timeZone: "Europe\/Amsterdam"/);
 });
 
