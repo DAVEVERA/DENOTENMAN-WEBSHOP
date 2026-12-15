@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { cn } from "@/lib/cn";
+import { buildCategoryTargetPath, normalizeCategoryTargetSlug } from "@/lib/marketing/banner-placement";
 import { MediaPickerButton } from "@/components/admin-panel/MediaPickerButton";
 import { CanvaPicker } from "@/components/admin-panel/canva/CanvaPicker";
 
@@ -32,10 +33,15 @@ export function BannerCreateForm({
   const [imageUrl, setImageUrl] = useState(initial?.imageUrl ?? "");
   const [linkUrl, setLinkUrl] = useState(initial?.linkUrl ?? "");
   const [placement, setPlacement] = useState<(typeof PLACEMENT_OPTIONS)[number]["value"]>(initial?.placement ?? "HOMEPAGE");
-  const [targetPath, setTargetPath] = useState(initial?.targetPath ?? "");
+  const [targetPath, setTargetPath] = useState(() => {
+    if (initial?.placement === "CATEGORY" && initial.targetPath) {
+      return buildCategoryTargetPath(initial.targetPath) ?? "";
+    }
+    return initial?.targetPath ?? "";
+  });
   const [slot, setSlot] = useState<"TOP" | "BOTTOM">(initial?.slot ?? "TOP");
   const [isActive, setIsActive] = useState(initial?.isActive ?? true);
-  const [isPublished, setIsPublished] = useState(initial?.isPublished ?? false);
+  const [isPublished, setIsPublished] = useState(initial?.isPublished ?? true);
   const [sortOrder, setSortOrder] = useState(String(initial?.sortOrder ?? 0));
   const [startsAt, setStartsAt] = useState(initial?.startsAt?.slice(0, 10) ?? "");
   const [endsAt, setEndsAt] = useState(initial?.endsAt?.slice(0, 10) ?? "");
@@ -107,8 +113,8 @@ export function BannerCreateForm({
           isActive,
           isPublished,
           sortOrder: parsedSortOrder,
-          startsAt: startsAt.length > 0 ? new Date(startsAt).toISOString() : null,
-          endsAt: endsAt.length > 0 ? new Date(endsAt).toISOString() : null,
+          startsAt: startsAt.length > 0 ? `${startsAt}T00:00:00.000Z` : null,
+          endsAt: endsAt.length > 0 ? `${endsAt}T23:59:59.999Z` : null,
         }),
       });
 
@@ -148,7 +154,7 @@ export function BannerCreateForm({
         </div>
 
         {placement === "PAGE" ? <label className="font-heading text-body-sm font-semibold text-text">Pagina-pad
-          <input required value={targetPath} onChange={(event) => setTargetPath(event.target.value)} placeholder="/nl/products/voorbeeld" className="mt-1 w-full rounded-button border border-border bg-background px-3 py-2 text-body-md" />
+          <input required value={targetPath} onChange={(event) => setTargetPath(event.target.value)} placeholder="/nl/producten/voorbeeld" className="mt-1 w-full rounded-button border border-border bg-background px-3 py-2 text-body-md" />
           <span className="mt-1 block text-xs font-normal text-muted">Kopieer het pad van de gewenste webshoppagina, vanaf de eerste /.</span>
         </label> : null}
         {placement === "CATEGORY" ? (
@@ -237,8 +243,9 @@ export function BannerCreateForm({
                 setPlacement(next);
                 if (next !== "PAGE" && next !== "CATEGORY") {
                   setTargetPath("");
-                } else if (next === "CATEGORY" && targetPath && !targetPath.startsWith("/categories/")) {
-                  setTargetPath("");
+                } else if (next === "CATEGORY" && targetPath) {
+                  const normalized = normalizeCategoryTargetSlug(targetPath);
+                  setTargetPath(normalized ? `/categories/${normalized}` : "");
                 }
               }}
               className="mt-1 w-full rounded-button border border-border bg-background px-3 py-2 text-body-md text-text focus:outline-none focus:ring-2 focus:ring-accent"
@@ -325,7 +332,20 @@ export function BannerCreateForm({
             {isActive ? "Actief" : "Inactief"}
           </button>
         </div>
-        <label className="flex items-center gap-3 text-body-sm font-semibold text-text"><input type="checkbox" checked={isPublished} onChange={(event) => setIsPublished(event.target.checked)} className="h-5 w-5" />Publiceer op de webshop</label>
+        <div>
+          <label className="flex items-center gap-3 text-body-sm font-semibold text-text">
+            <input
+              type="checkbox"
+              checked={isPublished}
+              onChange={(event) => setIsPublished(event.target.checked)}
+              className="h-5 w-5"
+            />
+            Publiceer op de webshop
+          </label>
+          <p className="mt-1 text-xs text-muted">
+            Alleen banners die zowel actief als gepubliceerd zijn verschijnen op de webshop.
+          </p>
+        </div>
       </div>
 
       <div className="mt-6 flex items-center gap-4">

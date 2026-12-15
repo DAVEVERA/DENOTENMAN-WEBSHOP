@@ -11,15 +11,50 @@ type Suggestion = {
   weightGrams: number; priceCents: number; quantity: number; overageCents: number; imageUrl: string | null;
 };
 
-export function ShippingAddons({ locale, country, subtotalCents }: { locale: Locale; country: ShippingCountryCode; subtotalCents: number }) {
+export function ShippingAddons({
+  locale,
+  country,
+  subtotalCents,
+  discountCode,
+}: {
+  locale: Locale;
+  country: ShippingCountryCode;
+  subtotalCents: number;
+  discountCode?: string | null;
+}) {
   const { cart } = useStorefrontState();
   const threshold = getShippingPolicy(country).freeShippingThresholdCents;
   if (cart.length === 0 || subtotalCents >= threshold) return null;
   const cartKey = JSON.stringify(cart.map((item) => [item.variantId, item.quantity]));
-  return <ShippingAddonsSuggestions key={`${country}:${locale}:${cartKey}`} locale={locale} country={country} subtotalCents={subtotalCents} cartKey={cartKey} threshold={threshold} />;
+  const normalizedCode = discountCode?.trim() || undefined;
+  return (
+    <ShippingAddonsSuggestions
+      key={`${country}:${locale}:${normalizedCode ?? ""}:${cartKey}`}
+      locale={locale}
+      country={country}
+      subtotalCents={subtotalCents}
+      cartKey={cartKey}
+      threshold={threshold}
+      discountCode={normalizedCode}
+    />
+  );
 }
 
-function ShippingAddonsSuggestions({ locale, country, subtotalCents, cartKey, threshold }: { locale: Locale; country: ShippingCountryCode; subtotalCents: number; cartKey: string; threshold: number }) {
+function ShippingAddonsSuggestions({
+  locale,
+  country,
+  subtotalCents,
+  cartKey,
+  threshold,
+  discountCode,
+}: {
+  locale: Locale;
+  country: ShippingCountryCode;
+  subtotalCents: number;
+  cartKey: string;
+  threshold: number;
+  discountCode?: string;
+}) {
   const [suggestions, setSuggestions] = useState<Suggestion[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(false);
@@ -30,14 +65,19 @@ function ShippingAddonsSuggestions({ locale, country, subtotalCents, cartKey, th
     const controller = new AbortController();
     void fetch("/api/storefront/shipping-addons", {
       method: "POST", headers: { "content-type": "application/json" }, signal: controller.signal,
-      body: JSON.stringify({ locale, country, lines: lines.map(([variantId, quantity]) => ({ variantId, quantity })) }),
+      body: JSON.stringify({
+        locale,
+        country,
+        lines: lines.map(([variantId, quantity]) => ({ variantId, quantity })),
+        ...(discountCode ? { discountCode } : {}),
+      }),
     }).then(async (response) => {
       if (!response.ok) throw new Error("unavailable");
       return response.json() as Promise<{ suggestions: Suggestion[] }>;
     }).then((result) => { setSuggestions(result.suggestions); setLoading(false); })
       .catch(() => { if (!controller.signal.aborted) { setError(true); setLoading(false); } });
     return () => controller.abort();
-  }, [cartKey, country, locale]);
+  }, [cartKey, country, discountCode, locale]);
 
   const heading = locale === "nl" ? "Meepakkers voor gratis verzending" : locale === "en" ? "Add-ons for free shipping" : "Ajouts pour la livraison gratuite";
   return <section className="mt-5 rounded-card border border-border bg-surface p-4" aria-labelledby="shipping-addons-title">

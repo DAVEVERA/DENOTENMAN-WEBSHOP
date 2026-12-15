@@ -7,7 +7,10 @@ import { getAdminSession } from "@/lib/admin-api-auth";
 import { recordAudit } from "@/lib/admin-audit";
 import { isSameOriginMutation } from "@/lib/admin-request-security";
 import { revalidateStorefrontBanners } from "@/lib/catalog-cache";
-import { normalizeCategoryTargetSlug } from "@/lib/marketing/banner-placement";
+import {
+  normalizeCategoryTargetSlug,
+  parseBannerScheduleDate,
+} from "@/lib/marketing/banner-placement";
 
 export const dynamic = "force-dynamic";
 
@@ -26,13 +29,6 @@ const bannerInputSchema = z
     endsAt: z.string().trim().nullable().optional(),
   })
   .strict().refine((value) => value.placement !== "PAGE" || Boolean(value.targetPath), { path: ["targetPath"], message: "Kies een pagina." });
-
-function parseDate(value: string | null | undefined): Date | null | { error: true } {
-  if (value === undefined || value === null || value.trim().length === 0) return null;
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return { error: true };
-  return date;
-}
 
 export async function GET(request: NextRequest) {
   const admin = await getAdminSession(request);
@@ -61,11 +57,11 @@ export async function POST(request: NextRequest) {
 
   const input = parsed.data;
 
-  const startsAt = parseDate(input.startsAt);
+  const startsAt = parseBannerScheduleDate(input.startsAt, "start");
   if (startsAt && "error" in startsAt) {
     return NextResponse.json({ error: "INVALID_STARTS_AT" }, { status: 400 });
   }
-  const endsAt = parseDate(input.endsAt);
+  const endsAt = parseBannerScheduleDate(input.endsAt, "end");
   if (endsAt && "error" in endsAt) {
     return NextResponse.json({ error: "INVALID_ENDS_AT" }, { status: 400 });
   }

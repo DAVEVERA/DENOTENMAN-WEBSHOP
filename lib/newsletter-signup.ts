@@ -43,11 +43,13 @@ export function newsletterRedirectUrl(
   return destination;
 }
 
-export type PendingNewsletterSignup = {
+export type NewsletterSignup = {
   email: string;
   locale: Locale;
   ipAddress?: string;
 };
+
+export type PendingNewsletterSignup = NewsletterSignup;
 
 export type NewsletterConsentState =
   | "SUBSCRIBED"
@@ -57,18 +59,25 @@ export type NewsletterConsentState =
 
 export type NewsletterSignupDependencies = {
   getExistingConsentStatus: (email: string) => Promise<NewsletterConsentState | null>;
-  addPendingMailchimpMember: (
-    signup: PendingNewsletterSignup,
+  subscribeMailchimpMember: (
+    signup: NewsletterSignup,
     existingStatus: NewsletterConsentState | null
   ) => Promise<void>;
-  savePendingConsent: (signup: PendingNewsletterSignup) => Promise<void>;
+  saveSubscribedConsent: (signup: NewsletterSignup) => Promise<void>;
+  sendWelcomeEmail?: (signup: NewsletterSignup) => Promise<void>;
+  onWelcomeEmailError?: (error: unknown, signup: NewsletterSignup) => void;
 };
 
-export function pendingNewsletterConsentData(signup: PendingNewsletterSignup) {
+export function subscribedNewsletterConsentData(
+  signup: NewsletterSignup,
+  now: Date = new Date(),
+) {
   return {
-    status: "PENDING" as const,
+    status: "SUBSCRIBED" as const,
     source: "FORM" as const,
     locale: signup.locale,
+    optInAt: now,
+    optOutAt: null,
     ...(signup.ipAddress ? { optInIp: signup.ipAddress } : {}),
   };
 }
@@ -78,7 +87,7 @@ export async function submitNewsletterSignup(
   ipAddress: string | undefined,
   dependencies: NewsletterSignupDependencies
 ): Promise<void> {
-  const signup: PendingNewsletterSignup = {
+  const signup: NewsletterSignup = {
     email: normalizeSubscriberEmail(input.email),
     locale: input.locale,
     ...(ipAddress ? { ipAddress } : {}),
@@ -87,11 +96,18 @@ export async function submitNewsletterSignup(
   const existingStatus = await dependencies.getExistingConsentStatus(signup.email);
   if (existingStatus === "SUBSCRIBED") return;
 
-  // Mailchimp is the source that sends the double-opt-in confirmation. Save the
-  // local pending record only after that request has been accepted. Retrying is
-  // safe because Mailchimp's member endpoint and the local upsert are idempotent.
-  await dependencies.addPendingMailchimpMember(signup, existingStatus);
-  await dependencies.savePendingConsent(signup);
+  // Subscribe directly in Mailchimp (also re-subscribing previously unsubscribed
+  // or cleaned members), then persist the local subscribed consent record.
+  await dependencies.subscribeMailchimpMember(signup, existingStatus);
+  await dependencies.saveSubscribedConsent(signup);
+
+  if (dependencies.sendWelcomeEmail) {
+    try {
+      await dependencies.sendWelcomeEmail(signup);
+    } catch (error) {
+      dependencies.onWelcomeEmailError?.(error, signup);
+    }
+  }
 }
 
 type RateLimitEntry = { count: number; resetAt: number };

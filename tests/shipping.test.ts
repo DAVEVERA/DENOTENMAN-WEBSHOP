@@ -3,9 +3,11 @@ import test from "node:test";
 import {
   calculateShippingCents,
   calculateTotalWeightGrams,
+  getDiscountedSubtotalCents,
   getShippingPolicy,
   shippingRateForWeight,
 } from "../lib/shipping";
+import { calculateDiscount } from "../lib/discounts";
 
 test("totals authoritative variant weights including quantity", () => {
   assert.equal(
@@ -72,4 +74,119 @@ test("keeps pickup and empty carts free", () => {
 test("uses the country rate when a legacy browser cart has no weight", () => {
   assert.equal(shippingRateForWeight("NL", null), 495);
   assert.equal(shippingRateForWeight("BE", null), 695);
+});
+
+test("calculates discounted subtotal safely without going negative", () => {
+  assert.equal(getDiscountedSubtotalCents(5_500, 1_000), 4_500);
+  assert.equal(getDiscountedSubtotalCents(5_000, 6_000), 0);
+  assert.equal(getDiscountedSubtotalCents(5_000, -500), 5_000);
+  assert.equal(getDiscountedSubtotalCents(5_000), 5_000);
+});
+
+test("evaluates NL free-shipping threshold (€50) against subtotal after discount", () => {
+  // €55 - €10 = €45 (< €50) -> pays NL shipping (€4.95)
+  assert.equal(
+    calculateShippingCents({
+      country: "NL",
+      subtotalCents: 5_500,
+      discountCents: 1_000,
+      totalWeightGrams: 500,
+    }),
+    495
+  );
+
+  // €60 - €10 = €50 (== €50) -> free shipping
+  assert.equal(
+    calculateShippingCents({
+      country: "NL",
+      subtotalCents: 6_000,
+      discountCents: 1_000,
+      totalWeightGrams: 500,
+    }),
+    0
+  );
+
+  // €55 with 10% market code (€5.50 off -> €49.50 < €50) -> pays NL shipping (€4.95)
+  const marketDiscount = calculateDiscount(5_500, "marktactie10");
+  assert.equal(marketDiscount?.discountCents, 550);
+  assert.equal(
+    calculateShippingCents({
+      country: "NL",
+      subtotalCents: 5_500,
+      discountCents: marketDiscount?.discountCents ?? 0,
+      totalWeightGrams: 500,
+    }),
+    495
+  );
+
+  // Non-empty cart discounted to €0 still pays shipping (unless test code or pickup)
+  assert.equal(
+    calculateShippingCents({
+      country: "NL",
+      subtotalCents: 5_000,
+      discountCents: 5_000,
+      totalWeightGrams: 500,
+    }),
+    495
+  );
+});
+
+test("evaluates BE free-shipping threshold (€70) against subtotal after discount", () => {
+  // €75 - €10 = €65 (< €70) -> pays BE shipping (€6.95)
+  assert.equal(
+    calculateShippingCents({
+      country: "BE",
+      subtotalCents: 7_500,
+      discountCents: 1_000,
+      totalWeightGrams: 500,
+    }),
+    695
+  );
+
+  // €80 - €10 = €70 (== €70) -> free shipping
+  assert.equal(
+    calculateShippingCents({
+      country: "BE",
+      subtotalCents: 8_000,
+      discountCents: 1_000,
+      totalWeightGrams: 500,
+    }),
+    0
+  );
+
+  // €75 with 10% market code (€7.50 off -> €67.50 < €70) -> pays BE shipping (€6.95)
+  const marketDiscount = calculateDiscount(7_500, "marktactie10");
+  assert.equal(marketDiscount?.discountCents, 750);
+  assert.equal(
+    calculateShippingCents({
+      country: "BE",
+      subtotalCents: 7_500,
+      discountCents: marketDiscount?.discountCents ?? 0,
+      totalWeightGrams: 500,
+    }),
+    695
+  );
+});
+
+test("keeps pickup free even when a discount lowers the subtotal below the threshold", () => {
+  assert.equal(
+    calculateShippingCents({
+      country: "NL",
+      subtotalCents: 5_500,
+      discountCents: 1_000,
+      totalWeightGrams: 500,
+      deliveryMethod: "PICKUP",
+    }),
+    0
+  );
+  assert.equal(
+    calculateShippingCents({
+      country: "BE",
+      subtotalCents: 7_500,
+      discountCents: 1_000,
+      totalWeightGrams: 500,
+      deliveryMethod: "PICKUP",
+    }),
+    0
+  );
 });

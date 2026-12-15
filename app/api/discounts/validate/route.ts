@@ -90,6 +90,7 @@ export async function POST(request: Request) {
   const regularShippingCents = calculateShippingCents({
     country,
     subtotalCents: body.subtotalCents,
+    discountCents: evaluation.discount.discountCents,
     totalWeightGrams,
     deliveryMethod,
   });

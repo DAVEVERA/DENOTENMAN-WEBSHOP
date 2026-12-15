@@ -5,18 +5,13 @@ import { getMailchimpEnvironment } from "@/lib/env";
 import { getMailchimpClient } from "@/lib/mailchimp/client";
 import { runMailchimpRequest } from "@/lib/mailchimp/limiter";
 import { subscriberHash } from "@/lib/mailchimp/subscriberHash";
-import {
-  createNewsletterConfirmToken,
-  newsletterConfirmationSecret,
-  newsletterConfirmationUrl,
-  renderNewsletterConfirmationEmail,
-} from "@/lib/newsletter-confirmation";
+import { renderNewsletterWelcomeEmail } from "@/lib/newsletter-confirmation";
 import {
   createNewsletterRateLimiter,
   newsletterSignupInputSchema,
   newsletterRedirectUrl,
   parseNewsletterSignupBody,
-  pendingNewsletterConsentData,
+  subscribedNewsletterConsentData,
   submitNewsletterSignup,
 } from "@/lib/newsletter-signup";
 import { prisma } from "@/lib/prisma";
@@ -24,7 +19,7 @@ import { prisma } from "@/lib/prisma";
 export const runtime = "nodejs";
 
 const MAX_BODY_BYTES = 4_096;
-const acceptedBody = { ok: true, status: "pending" } as const;
+const subscribedBody = { ok: true, status: "subscribed" } as const;
 const checkNewsletterRateLimit = createNewsletterRateLimiter();
 
 function json(body: unknown, init?: ResponseInit) {
@@ -39,8 +34,8 @@ function clientIp(request: NextRequest): string | undefined {
   return value ? value.slice(0, 64) : undefined;
 }
 
-function acceptedResponse() {
-  return json(acceptedBody, { status: 202 });
+function subscribedResponse() {
+  return json(subscribedBody, { status: 200 });
 }
 
 function isFormSubmission(contentType: string) {
@@ -124,7 +119,7 @@ export async function POST(request: NextRequest) {
   if (parsed.data.website.length > 0) {
     return formSubmission
       ? formRedirect(request, parsed.data.locale, "success")
-      : acceptedResponse();
+      : subscribedResponse();
   }
 
   try {
@@ -136,32 +131,7 @@ export async function POST(request: NextRequest) {
         });
         return existing?.status ?? null;
       },
-      async addPendingMailchimpMember(signup) {
-        const providerStatus = aftersalesProviderStatus();
-        const confirmSecret = newsletterConfirmationSecret();
-        if (providerStatus.provider !== "none" && confirmSecret) {
-          const token = createNewsletterConfirmToken(
-            { email: signup.email, locale: signup.locale },
-            confirmSecret,
-          );
-          const confirmUrl = newsletterConfirmationUrl(
-            request.url,
-            process.env.SITE_URL,
-            token,
-          );
-          const email = renderNewsletterConfirmationEmail(signup.locale, confirmUrl);
-          await sendAftersalesMail({
-            deliveryId: `newsletter-confirm-${randomUUID()}`,
-            orderId: "newsletter-signup",
-            trigger: "NEWSLETTER_CONFIRM",
-            to: signup.email,
-            subject: email.subject,
-            html: email.html,
-            text: email.text,
-          });
-          return;
-        }
-
+      async subscribeMailchimpMember(signup) {
         const environment = getMailchimpEnvironment();
         await runMailchimpRequest(() =>
           getMailchimpClient().lists.setListMember(
@@ -169,15 +139,15 @@ export async function POST(request: NextRequest) {
             subscriberHash(signup.email),
             {
               email_address: signup.email,
-              status_if_new: "pending",
-              status: "pending",
+              status_if_new: "subscribed",
+              status: "subscribed",
               merge_fields: { LOCALE: signup.locale },
             }
           )
         );
       },
-      async savePendingConsent(signup) {
-        const data = pendingNewsletterConsentData(signup);
+      async saveSubscribedConsent(signup) {
+        const data = subscribedNewsletterConsentData(signup);
         await prisma.$transaction(async (transaction) => {
           const current = await transaction.newsletterConsent.findUnique({
             where: { email: signup.email },
@@ -193,10 +163,36 @@ export async function POST(request: NextRequest) {
           });
         });
       },
+      async sendWelcomeEmail(signup) {
+        const providerStatus = aftersalesProviderStatus();
+        if (providerStatus.provider === "none") return;
+
+        const baseOrigin = (
+          process.env.SITE_URL?.trim() || new URL(request.url).origin
+        ).replace(/\/+$/, "");
+        const email = renderNewsletterWelcomeEmail(
+          signup.locale,
+          `${baseOrigin}/${signup.locale}`,
+        );
+        await sendAftersalesMail({
+          deliveryId: `newsletter-welcome-${randomUUID()}`,
+          orderId: "newsletter-signup",
+          trigger: "NEWSLETTER_WELCOME",
+          to: signup.email,
+          subject: email.subject,
+          html: email.html,
+          text: email.text,
+        });
+      },
+      onWelcomeEmailError(error) {
+        const message =
+          error instanceof Error ? error.message.slice(0, 200) : String(error).slice(0, 200);
+        console.error("Newsletter welcome email failed", { message });
+      },
     });
     return formSubmission
       ? formRedirect(request, parsed.data.locale, "success")
-      : acceptedResponse();
+      : subscribedResponse();
   } catch (error) {
     const status =
       typeof error === "object" && error !== null && "status" in error

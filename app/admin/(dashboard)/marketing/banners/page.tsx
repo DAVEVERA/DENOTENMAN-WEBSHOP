@@ -110,9 +110,11 @@ export default async function MarketingBannersPage() {
                 <td className="px-4 py-3">
                   <span
                     className={
-                      banner.isActive
+                      banner.isPublished && banner.isActive
                         ? "inline-flex items-center rounded-button bg-accent/10 px-2 py-1 text-xs font-semibold text-accent-hover"
-                        : "inline-flex items-center rounded-button bg-border px-2 py-1 text-xs font-semibold text-muted"
+                        : banner.isActive
+                          ? "inline-flex items-center rounded-button bg-amber-100 px-2 py-1 text-xs font-semibold text-amber-900"
+                          : "inline-flex items-center rounded-button bg-border px-2 py-1 text-xs font-semibold text-muted"
                     }
                   >
                     {banner.isPublished && banner.isActive ? "Gepubliceerd" : banner.isActive ? "Concept" : "Inactief"}
@@ -121,7 +123,7 @@ export default async function MarketingBannersPage() {
                 <td className="px-4 py-3 text-right text-text">{banner.sortOrder}</td>
                 <td className="px-4 py-3 text-right">
                   <Link href={`/admin/marketing/banners/${banner.id}`} className="mr-3 text-accent-hover underline">Bewerken</Link>
-                  <BannerRowActions bannerId={banner.id} isActive={banner.isActive} />
+                  <BannerRowActions bannerId={banner.id} isActive={banner.isActive} isPublished={banner.isPublished} />
                 </td>
               </tr>
             ))}

@@ -6,6 +6,7 @@ import {
   newsletterConfirmationSecret,
   newsletterConfirmationUrl,
   renderNewsletterConfirmationEmail,
+  renderNewsletterWelcomeEmail,
   verifyNewsletterConfirmToken,
 } from "../lib/newsletter-confirmation";
 import {
@@ -13,7 +14,7 @@ import {
   newsletterRedirectUrl,
   newsletterSignupInputSchema,
   parseNewsletterSignupBody,
-  pendingNewsletterConsentData,
+  subscribedNewsletterConsentData,
   submitNewsletterSignup,
 } from "../lib/newsletter-signup";
 
@@ -102,7 +103,7 @@ test("newsletter form redirects use the public storefront instead of the interna
   );
 });
 
-test("newsletter signup normalizes email and persists only after Mailchimp accepted pending", async () => {
+test("newsletter signup normalizes email, subscribes directly in Mailchimp, persists locally, and sends welcome email", async () => {
   const calls: string[] = [];
   const observed: Array<{ email: string; locale: string; ipAddress?: string }> = [];
 
@@ -114,26 +115,32 @@ test("newsletter signup normalizes email and persists only after Mailchimp accep
         calls.push("lookup");
         return null;
       },
-      async addPendingMailchimpMember(signup) {
+      async subscribeMailchimpMember(signup) {
         calls.push("mailchimp");
         observed.push(signup);
       },
-      async savePendingConsent(signup) {
+      async saveSubscribedConsent(signup) {
         calls.push("local");
+        observed.push(signup);
+      },
+      async sendWelcomeEmail(signup) {
+        calls.push("welcome");
         observed.push(signup);
       },
     }
   );
 
-  assert.deepEqual(calls, ["lookup", "mailchimp", "local"]);
+  assert.deepEqual(calls, ["lookup", "mailchimp", "local", "welcome"]);
   assert.deepEqual(observed, [
+    { email: "person@example.com", locale: "fr", ipAddress: "192.0.2.10" },
     { email: "person@example.com", locale: "fr", ipAddress: "192.0.2.10" },
     { email: "person@example.com", locale: "fr", ipAddress: "192.0.2.10" },
   ]);
 });
 
-test("newsletter signup does not persist a pending record when Mailchimp rejects the request", async () => {
+test("newsletter signup does not persist or send welcome email when Mailchimp rejects the request", async () => {
   let saved = false;
+  let welcomed = false;
   await assert.rejects(
     submitNewsletterSignup(
       { email: "person@example.com", locale: "nl", consent: true, website: "" },
@@ -142,19 +149,56 @@ test("newsletter signup does not persist a pending record when Mailchimp rejects
         async getExistingConsentStatus() {
           return null;
         },
-        async addPendingMailchimpMember() {
+        async subscribeMailchimpMember() {
           throw new Error("provider unavailable");
         },
-        async savePendingConsent() {
+        async saveSubscribedConsent() {
           saved = true;
+        },
+        async sendWelcomeEmail() {
+          welcomed = true;
         },
       }
     )
   );
   assert.equal(saved, false);
+  assert.equal(welcomed, false);
 });
 
-test("newsletter signup leaves an existing subscribed consent untouched", async () => {
+test("newsletter signup still succeeds when sending the welcome email fails", async () => {
+  const calls: string[] = [];
+  let reportedError: unknown = null;
+
+  await submitNewsletterSignup(
+    { email: "person@example.com", locale: "nl", consent: true, website: "" },
+    "192.0.2.14",
+    {
+      async getExistingConsentStatus() {
+        calls.push("lookup");
+        return null;
+      },
+      async subscribeMailchimpMember() {
+        calls.push("mailchimp");
+      },
+      async saveSubscribedConsent() {
+        calls.push("local");
+      },
+      async sendWelcomeEmail() {
+        calls.push("welcome");
+        throw new Error("transactional provider timeout");
+      },
+      onWelcomeEmailError(error) {
+        reportedError = error;
+      },
+    }
+  );
+
+  assert.deepEqual(calls, ["lookup", "mailchimp", "local", "welcome"]);
+  assert.ok(reportedError instanceof Error);
+  assert.match(reportedError.message, /transactional provider timeout/);
+});
+
+test("newsletter signup leaves an existing subscribed consent untouched without sending duplicate welcome email", async () => {
   const calls: string[] = [];
 
   await submitNewsletterSignup(
@@ -165,11 +209,14 @@ test("newsletter signup leaves an existing subscribed consent untouched", async 
         calls.push("lookup");
         return "SUBSCRIBED";
       },
-      async addPendingMailchimpMember() {
+      async subscribeMailchimpMember() {
         calls.push("mailchimp");
       },
-      async savePendingConsent() {
+      async saveSubscribedConsent() {
         calls.push("local");
+      },
+      async sendWelcomeEmail() {
+        calls.push("welcome");
       },
     }
   );
@@ -177,8 +224,8 @@ test("newsletter signup leaves an existing subscribed consent untouched", async 
   assert.deepEqual(calls, ["lookup"]);
 });
 
-for (const existingStatus of ["UNSUBSCRIBED", "CLEANED"] as const) {
-  test(`newsletter signup requests fresh confirmation for ${existingStatus.toLowerCase()} consent`, async () => {
+for (const existingStatus of ["UNSUBSCRIBED", "CLEANED", "PENDING"] as const) {
+  test(`newsletter signup re-subscribes directly for ${existingStatus.toLowerCase()} consent`, async () => {
     const calls: string[] = [];
 
     await submitNewsletterSignup(
@@ -189,35 +236,42 @@ for (const existingStatus of ["UNSUBSCRIBED", "CLEANED"] as const) {
           calls.push("lookup");
           return existingStatus;
         },
-        async addPendingMailchimpMember(_signup, observedStatus) {
+        async subscribeMailchimpMember(_signup, observedStatus) {
           calls.push("mailchimp");
           assert.equal(observedStatus, existingStatus);
         },
-        async savePendingConsent() {
+        async saveSubscribedConsent() {
           calls.push("local");
+        },
+        async sendWelcomeEmail() {
+          calls.push("welcome");
         },
       }
     );
 
-    assert.deepEqual(calls, ["lookup", "mailchimp", "local"]);
+    assert.deepEqual(calls, ["lookup", "mailchimp", "local", "welcome"]);
   });
 }
 
-test("pending consent data preserves historical opt-in and opt-out timestamps", () => {
-  const data = pendingNewsletterConsentData({
-    email: "returning@example.com",
-    locale: "en",
-    ipAddress: "192.0.2.13",
-  });
+test("subscribed consent data sets SUBSCRIBED, optInAt, and clears optOutAt", () => {
+  const now = new Date("2026-04-20T10:00:00.000Z");
+  const data = subscribedNewsletterConsentData(
+    {
+      email: "returning@example.com",
+      locale: "en",
+      ipAddress: "192.0.2.13",
+    },
+    now,
+  );
 
   assert.deepEqual(data, {
-    status: "PENDING",
+    status: "SUBSCRIBED",
     source: "FORM",
     locale: "en",
+    optInAt: now,
+    optOutAt: null,
     optInIp: "192.0.2.13",
   });
-  assert.equal("optInAt" in data, false);
-  assert.equal("optOutAt" in data, false);
 });
 
 test("newsletter rate limiter resets by window and remains usable when its key cap is reached", () => {
@@ -292,6 +346,22 @@ test("newsletter confirmation email renders localized HTML and plain text with s
 
   const frMail = renderNewsletterConfirmationEmail("fr", "https://denotenman.com/api/mailchimp/confirm?token=x");
   assert.match(frMail.subject, /Confirmez votre inscription/u);
+});
+
+test("newsletter welcome email renders localized HTML and plain text in De Notenman branding", () => {
+  const nlMail = renderNewsletterWelcomeEmail("nl", "https://denotenman.com/nl?src=a&b=c");
+  assert.match(nlMail.subject, /Welkom bij de nieuwsbrief van De Notenman/u);
+  assert.match(nlMail.html, /De Notenman/u);
+  assert.match(nlMail.html, /https:\/\/denotenman\.com\/nl\?src=a&amp;b=c/u);
+  assert.match(nlMail.text, /https:\/\/denotenman\.com\/nl\?src=a&b=c/u);
+
+  const enMail = renderNewsletterWelcomeEmail("en");
+  assert.match(enMail.subject, /Welcome to the De Notenman newsletter/u);
+  assert.match(enMail.html, /https:\/\/denotenman\.com\/en/u);
+
+  const frMail = renderNewsletterWelcomeEmail("fr");
+  assert.match(frMail.subject, /Bienvenue dans la newsletter de De Notenman/u);
+  assert.match(frMail.html, /https:\/\/denotenman\.com\/fr/u);
 });
 
 test("confirmNewsletterSubscription subscribes in Mailchimp and saves local consent only for valid tokens", async () => {

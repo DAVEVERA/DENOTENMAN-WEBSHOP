@@ -285,12 +285,6 @@ export async function priceCartLines(
     0
   );
   const totalWeightGrams = calculateTotalWeightGrams(priced);
-  const regularShippingCents = calculateShippingCents({
-    country: shippingCountry,
-    subtotalCents,
-    totalWeightGrams,
-    deliveryMethod,
-  });
   const configuredDiscount = hasDiscountCode(discountCode)
     ? await prisma.discount.findUnique({
         where: { code: discountCode!.trim().toUpperCase() },
@@ -334,6 +328,13 @@ export async function priceCartLines(
   const discountUsagePolicy = discount && !isTest
     ? resolveDiscountUsagePolicy(discount.code, configuredDiscount)
     : null;
+  const regularShippingCents = calculateShippingCents({
+    country: shippingCountry,
+    subtotalCents,
+    discountCents,
+    totalWeightGrams,
+    deliveryMethod,
+  });
   const shippingCents = isTest ? 0 : regularShippingCents;
 
   return {

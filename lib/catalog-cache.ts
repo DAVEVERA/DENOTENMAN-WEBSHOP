@@ -45,5 +45,5 @@ export function revalidateCatalogTags(
 }
 
 export function revalidateStorefrontBanners(): void {
-  revalidateTag(STOREFRONT_BANNERS_TAG, "max");
+  revalidateTag(STOREFRONT_BANNERS_TAG, { expire: 0 });
 }

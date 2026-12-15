@@ -197,6 +197,98 @@ export function renderNewsletterConfirmationEmail(
   return { subject: copy.subject, html, text };
 }
 
+const WELCOME_COPY: Record<
+  Locale,
+  {
+    subject: string;
+    heading: string;
+    intro: string;
+    body: string;
+    cta: string;
+    closing: string;
+    unsubscribeNote: string;
+  }
+> = {
+  nl: {
+    subject: "Welkom bij de nieuwsbrief van De Notenman",
+    heading: "Welkom bij De Notenman",
+    intro: "Je bent aangemeld voor onze nieuwsbrief.",
+    body: "Voortaan houden we je op de hoogte van vers gebrande noten, nieuwe oogsten, acties en nieuws uit de kraam en webshop.",
+    cta: "Bekijk het assortiment",
+    closing: "Tot ziens op de markt of in de webshop,\nDe Notenman",
+    unsubscribeNote:
+      "Liever geen nieuwsbrief meer ontvangen? Afmelden kan altijd via de link onderaan elke nieuwsbrief.",
+  },
+  en: {
+    subject: "Welcome to the De Notenman newsletter",
+    heading: "Welcome to De Notenman",
+    intro: "You are now subscribed to our newsletter.",
+    body: "From now on we will keep you updated on freshly roasted nuts, new harvests, offers, and news from our market stall and webshop.",
+    cta: "Browse the range",
+    closing: "See you at the market or online,\nDe Notenman",
+    unsubscribeNote:
+      "Prefer not to receive our newsletter? You can unsubscribe anytime via the link at the bottom of every newsletter.",
+  },
+  fr: {
+    subject: "Bienvenue dans la newsletter de De Notenman",
+    heading: "Bienvenue chez De Notenman",
+    intro: "Vous êtes désormais inscrit à notre newsletter.",
+    body: "Nous vous tiendrons informé de nos noix fraîchement grillées, des nouvelles récoltes, des offres et des actualités du marché et de la boutique en ligne.",
+    cta: "Découvrir l’assortiment",
+    closing: "À bientôt au marché ou en ligne,\nDe Notenman",
+    unsubscribeNote:
+      "Vous ne souhaitez plus recevoir la newsletter ? Vous pouvez vous désinscrire à tout moment via le lien en bas de chaque newsletter.",
+  },
+};
+
+export function renderNewsletterWelcomeEmail(
+  locale: Locale,
+  shopUrl = `https://denotenman.com/${locale}`,
+): { subject: string; html: string; text: string } {
+  const copy = WELCOME_COPY[locale];
+  const safeShopUrl = escapeHtml(shopUrl);
+  const closingHtml = escapeHtml(copy.closing).replaceAll("\n", "<br>");
+
+  const html = `<!doctype html>
+<html lang="${locale}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>${escapeHtml(copy.subject)}</title>
+</head>
+<body style="margin:0;padding:24px 12px;background:#f5f1e8;color:#24231f;font-family:Arial,Helvetica,sans-serif">
+<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:560px;margin:0 auto;background:#ffffff;border-radius:12px;overflow:hidden">
+<tr><td style="background:#121212;color:#ffffff;padding:20px 28px;font-size:22px;font-weight:700">De Notenman</td></tr>
+<tr><td style="padding:28px">
+<h1 style="margin:0 0 12px;font-size:22px;line-height:1.3;color:#141414">${escapeHtml(copy.heading)}</h1>
+<p style="margin:0 0 12px;font-size:15px;line-height:1.6;color:#24231f">${escapeHtml(copy.intro)}</p>
+<p style="margin:0 0 20px;font-size:15px;line-height:1.6;color:#24231f">${escapeHtml(copy.body)}</p>
+<table role="presentation" cellspacing="0" cellpadding="0" style="margin:0 0 20px">
+<tr><td style="background:#e0b200;border-radius:8px"><a href="${safeShopUrl}" style="display:inline-block;padding:12px 24px;color:#121212;font-size:15px;font-weight:700;text-decoration:none">${escapeHtml(copy.cta)}</a></td></tr>
+</table>
+<p style="margin:0 0 16px;font-size:14px;line-height:1.6;color:#24231f">${closingHtml}</p>
+<p style="margin:16px 0 0;font-size:12px;line-height:1.5;color:#5d5a52">${escapeHtml(copy.unsubscribeNote)}</p>
+</td></tr>
+</table>
+</body>
+</html>`;
+
+  const text = [
+    copy.heading,
+    "",
+    copy.intro,
+    copy.body,
+    "",
+    `${copy.cta}: ${shopUrl}`,
+    "",
+    copy.closing,
+    "",
+    copy.unsubscribeNote,
+  ].join("\n");
+
+  return { subject: copy.subject, html, text };
+}
+
 export type ConfirmNewsletterDependencies = {
   subscribeMailchimpMember: (payload: NewsletterConfirmPayload) => Promise<void>;
   saveSubscribedConsent: (payload: NewsletterConfirmPayload) => Promise<void>;

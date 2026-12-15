@@ -395,7 +395,7 @@
       "consent": "Yes, I want to receive the De Notenman newsletter and agree to the privacy policy.",
       "submit": "Sign up",
       "submitting": "Signing up…",
-      "success": "Check your inbox and confirm your subscription.",
+      "success": "Done! You are subscribed to the De Notenman newsletter.",
       "validationError": "Enter a valid email address and give your consent.",
       "error": "We could not sign you up right now. Please try again later.",
       "rateLimit": "Too many attempts were made. Please try again later.",

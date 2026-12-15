@@ -7,7 +7,11 @@ import type { Locale } from "@/lib/i18n";
 import { formatPrice } from "@/lib/format";
 import { cart as cartPath } from "@/lib/routes";
 import { useStorefrontState, type CartItem } from "@/lib/storefront-state";
-import { calculateShippingCents, type ShippingCountryCode } from "@/lib/shipping";
+import {
+  calculateShippingCents,
+  getDiscountedSubtotalCents,
+  type ShippingCountryCode,
+} from "@/lib/shipping";
 import { getPickupLocationsForCountry, closestPickupLocationId } from "@/lib/pickup-locations";
 import { pagePath } from "@/lib/pages";
 import {
@@ -109,17 +113,20 @@ export function CheckoutForm({
 
   const cartSubtotalCents = cart.reduce((sum, item) => sum + item.priceCents * item.quantity, 0);
   const totalWeightGrams = checkoutCartWeightGrams(cart);
+  const fallbackDiscountCents = appliedDiscount?.discountCents ?? 0;
   const regularShippingCents = calculateShippingCents({
     country,
     subtotalCents: cartSubtotalCents,
+    discountCents: fallbackDiscountCents,
     totalWeightGrams,
     deliveryMethod,
   });
   // Until the server quote arrives, show the cart's own numbers.
   const subtotalCents = quote?.subtotalCents ?? cartSubtotalCents;
-  const discountCents = quote ? quote.discountCents : appliedDiscount?.discountCents ?? 0;
+  const discountCents = quote ? quote.discountCents : fallbackDiscountCents;
   const shippingCents = quote ? quote.shippingCents : appliedDiscount?.isTest ? 0 : regularShippingCents;
   const totalCents = quote ? quote.totalCents : subtotalCents - discountCents + shippingCents;
+  const discountedSubtotalCents = getDiscountedSubtotalCents(subtotalCents, discountCents);
   const promotionSavingCents = quote?.lines.reduce(
     (sum, line) => sum + (line.regularUnitPriceCents !== null ? (line.regularUnitPriceCents - line.unitPriceCents) * line.quantity : 0),
     0,
@@ -596,7 +603,14 @@ export function CheckoutForm({
               );
             })}
           </ul>
-          {!isPickup ? <ShippingAddons locale={locale} country={country} subtotalCents={subtotalCents} /> : null}
+          {!isPickup && !appliedDiscount?.isTest ? (
+            <ShippingAddons
+              locale={locale}
+              country={country}
+              subtotalCents={discountedSubtotalCents}
+              discountCode={quote?.discountCode ?? appliedDiscount?.code ?? null}
+            />
+          ) : null}
           <div className="mt-4 border-t border-border pt-4">
             <label htmlFor="discountCode" className="block text-body-sm font-semibold text-text">
               {dictionary.discountCode}

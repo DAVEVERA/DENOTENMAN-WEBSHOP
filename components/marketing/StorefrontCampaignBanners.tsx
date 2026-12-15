@@ -48,6 +48,7 @@ export function StorefrontCampaignBanners({ slot }: { slot: Banner["slot"] }) {
   const pathname = usePathname();
   const [banners, setBanners] = useState<Banner[]>([]);
   useEffect(() => {
+    if (!pathname) return;
     let active = true;
     void fetchBannersForPath(pathname).then((result) => {
       if (active) setBanners(result);

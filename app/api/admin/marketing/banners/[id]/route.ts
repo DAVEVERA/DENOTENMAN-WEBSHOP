@@ -7,7 +7,10 @@ import { getAdminSession } from "@/lib/admin-api-auth";
 import { recordAudit } from "@/lib/admin-audit";
 import { isSameOriginMutation } from "@/lib/admin-request-security";
 import { revalidateStorefrontBanners } from "@/lib/catalog-cache";
-import { normalizeCategoryTargetSlug } from "@/lib/marketing/banner-placement";
+import {
+  normalizeCategoryTargetSlug,
+  parseBannerScheduleDate,
+} from "@/lib/marketing/banner-placement";
 
 const bannerPatchSchema = z
   .object({
@@ -24,13 +27,6 @@ const bannerPatchSchema = z
     endsAt: z.string().trim().nullable().optional(),
   })
   .strict();
-
-function parseDate(value: string | null | undefined): Date | null | { error: true } {
-  if (value === undefined || value === null || value.trim().length === 0) return null;
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return { error: true };
-  return date;
-}
 
 export async function PATCH(
   request: NextRequest,
@@ -98,14 +94,14 @@ export async function PATCH(
   if (input.sortOrder !== undefined) data.sortOrder = input.sortOrder;
 
   if (input.startsAt !== undefined) {
-    const parsedStart = parseDate(input.startsAt);
+    const parsedStart = parseBannerScheduleDate(input.startsAt, "start");
     if (parsedStart && "error" in parsedStart) {
       return NextResponse.json({ error: "INVALID_STARTS_AT" }, { status: 400 });
     }
     data.startsAt = parsedStart as Date | null;
   }
   if (input.endsAt !== undefined) {
-    const parsedEnd = parseDate(input.endsAt);
+    const parsedEnd = parseBannerScheduleDate(input.endsAt, "end");
     if (parsedEnd && "error" in parsedEnd) {
       return NextResponse.json({ error: "INVALID_ENDS_AT" }, { status: 400 });
     }

@@ -25,6 +25,7 @@ export const SHIPPING_POLICIES = {
 export type ShippingCalculation = {
   country: ShippingCountryCode;
   subtotalCents: number;
+  discountCents?: number;
   totalWeightGrams: number | null;
   deliveryMethod?: "SHIPPING" | "PICKUP";
 };
@@ -85,16 +86,25 @@ export function shippingRateForWeight(
   ).rateCents;
 }
 
+export function getDiscountedSubtotalCents(
+  subtotalCents: number,
+  discountCents = 0
+): number {
+  return Math.max(0, subtotalCents - Math.max(0, discountCents));
+}
+
 export function calculateShippingCents({
   country,
   subtotalCents,
+  discountCents = 0,
   totalWeightGrams,
   deliveryMethod = "SHIPPING",
 }: ShippingCalculation): number {
-  if (deliveryMethod === "PICKUP" || subtotalCents === 0) return 0;
+  if (deliveryMethod === "PICKUP" || subtotalCents <= 0) return 0;
 
+  const discountedSubtotalCents = getDiscountedSubtotalCents(subtotalCents, discountCents);
   const policy = getShippingPolicy(country);
-  if (subtotalCents >= policy.freeShippingThresholdCents) return 0;
+  if (discountedSubtotalCents >= policy.freeShippingThresholdCents) return 0;
 
   return shippingRateForWeight(country, totalWeightGrams);
 }

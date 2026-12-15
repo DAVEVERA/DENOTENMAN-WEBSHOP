@@ -4,6 +4,7 @@ import { publicImageUrl } from "@/lib/storage";
 import {
   bannerMatchesPath,
   extractCategorySlugFromPath,
+  isBannerWithinSchedule,
 } from "@/lib/marketing/banner-placement";
 import {
   CATALOG_CACHE_REVALIDATE_SECONDS,
@@ -22,6 +23,17 @@ type CachedBannerRecord = {
   startsAt: string | null;
   endsAt: string | null;
 };
+
+function resolveBannerImageUrl(imageUrl: string): string {
+  if (/^https?:\/\//iu.test(imageUrl) || imageUrl.startsWith("/")) {
+    return imageUrl;
+  }
+  try {
+    return publicImageUrl(imageUrl);
+  } catch {
+    return imageUrl;
+  }
+}
 
 async function loadPublishedBanners(): Promise<CachedBannerRecord[]> {
   const banners = await prisma.marketingBanner.findMany({
@@ -48,10 +60,7 @@ async function loadPublishedBanners(): Promise<CachedBannerRecord[]> {
     id: banner.id,
     title: banner.title,
     slot: banner.slot,
-    imageUrl:
-      /^https?:\/\//iu.test(banner.imageUrl) || banner.imageUrl.startsWith("/")
-        ? banner.imageUrl
-        : publicImageUrl(banner.imageUrl),
+    imageUrl: resolveBannerImageUrl(banner.imageUrl),
     linkUrl:
       banner.linkUrl &&
       (/^https:\/\//iu.test(banner.linkUrl) || /^\/(?!\/)/u.test(banner.linkUrl))
@@ -94,10 +103,16 @@ async function loadCategorySlugGroups(): Promise<Record<string, string[]>> {
   const bySlug: Record<string, string[]> = {};
   for (const category of categories) {
     const group = Array.from(
-      new Set([category.slug, ...category.translations.map((t) => t.slug)].filter(Boolean))
+      new Set(
+        [category.slug, ...category.translations.map((t) => t.slug)]
+          .filter(Boolean)
+          .map((slug) => slug.toLowerCase())
+      )
     );
     for (const slug of group) {
-      bySlug[slug] = group;
+      bySlug[slug] = bySlug[slug]
+        ? Array.from(new Set([...bySlug[slug], ...group]))
+        : group;
     }
   }
   return bySlug;
@@ -135,12 +150,11 @@ export async function GET(request: Request) {
     categorySlug ? getCategorySlugGroups() : Promise.resolve<Record<string, string[]>>({}),
   ]);
   const matchingCategorySlugs = categorySlug
-    ? new Set(categorySlugGroups[categorySlug] ?? [categorySlug])
+    ? new Set(categorySlugGroups[categorySlug.toLowerCase()] ?? [categorySlug.toLowerCase()])
     : undefined;
   const matching = banners
     .filter((banner) => {
-      if (banner.startsAt && Date.parse(banner.startsAt) > nowMs) return false;
-      if (banner.endsAt && Date.parse(banner.endsAt) < nowMs) return false;
+      if (!isBannerWithinSchedule(banner.startsAt, banner.endsAt, nowMs)) return false;
       return bannerMatchesPath(
         banner.placement,
         banner.targetPath,

@@ -2,6 +2,9 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { NewsletterSignup } from "../components/home/NewsletterSignup";
+import en from "../dictionaries/en.json";
+import fr from "../dictionaries/fr.json";
+import nl from "../dictionaries/nl.json";
 
 const copy = {
   eyebrow: "Blijf op de hoogte",
@@ -13,7 +16,7 @@ const copy = {
   privacyLinkLabel: "Lees het privacybeleid",
   submit: "Aanmelden",
   submitting: "Aanmelden…",
-  success: "Controleer je inbox om je aanmelding te bevestigen.",
+  success: "Gelukt! Je bent aangemeld voor de nieuwsbrief van De Notenman.",
   invalid: "Controleer je e-mailadres en toestemming.",
   unavailable: "Aanmelden lukt tijdelijk niet. Probeer het later opnieuw.",
   rateLimited: "Je hebt het te vaak geprobeerd. Wacht even en probeer opnieuw.",
@@ -47,4 +50,16 @@ test("newsletter form is accessible, mobile-first and contains consent plus hone
   assert.match(html, /id="newsletter-message"/);
   assert.match(html, /aria-live="polite"/);
   assert.match(html, /href="\/nl\/paginas\/privacybeleid"/);
+});
+
+test("newsletter dictionaries show immediate subscription success without confirmation prompt", () => {
+  assert.equal(
+    nl.home.newsletter.success,
+    "Gelukt! Je bent aangemeld voor de nieuwsbrief van De Notenman.",
+  );
+  assert.doesNotMatch(nl.home.newsletter.success, /inbox|bevestig/i);
+  assert.match(en.home.newsletter.success, /subscribed/i);
+  assert.doesNotMatch(en.home.newsletter.success, /inbox|confirm/i);
+  assert.match(fr.home.newsletter.success, /inscrit/i);
+  assert.doesNotMatch(fr.home.newsletter.success, /boîte de réception|confirmez/i);
 });
