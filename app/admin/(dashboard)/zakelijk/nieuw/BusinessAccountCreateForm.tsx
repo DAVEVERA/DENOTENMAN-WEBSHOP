@@ -3,6 +3,8 @@
 import { useState, type ReactNode } from "react";
 import { ChevronDown, FileImage } from "lucide-react";
 import { useRouter } from "next/navigation";
+import { cn } from "@/lib/cn";
+import { parseEuroInputToCents } from "@/lib/business-shipping-settings-shared";
 
 const LOGO_MAX_BYTES = 2 * 1024 * 1024;
 const LOGO_TYPES = new Set(["image/png", "image/jpeg", "image/webp"]);
@@ -25,6 +27,9 @@ export function BusinessAccountCreateForm() {
   const [peppolConfigured, setPeppolConfigured] = useState(false);
   const [hasShippingAddress, setHasShippingAddress] = useState(false);
   const [hasBillingAddress, setHasBillingAddress] = useState(false);
+  const [isRegularCustomer, setIsRegularCustomer] = useState(false);
+  const [shippingCostOpen, setShippingCostOpen] = useState(false);
+  const [customShippingInput, setCustomShippingInput] = useState("");
   const [logoName, setLogoName] = useState<string | null>(null);
 
   async function submit(event: React.FormEvent<HTMLFormElement>) {
@@ -42,6 +47,15 @@ export function BusinessAccountCreateForm() {
       }
     }
 
+    const parsedCustomShippingCents = isRegularCustomer
+      ? parseEuroInputToCents(customShippingInput)
+      : null;
+    if (parsedCustomShippingCents === "INVALID") {
+      setError("Vul een geldig bedrag voor verzendkosten in (bijvoorbeeld 4,95 of 0,00).");
+      setBusy(false);
+      return;
+    }
+
     const optional = (name: string) => String(form.get(name) ?? "").trim() || null;
     const payload = {
       companyName: String(form.get("companyName") ?? ""),
@@ -56,6 +70,8 @@ export function BusinessAccountCreateForm() {
       fixedPickupLocationId: optional("fixedPickupLocationId"),
       pickupFrequency: optional("pickupFrequency"),
       shippingEnabled: form.get("shippingEnabled") === "on",
+      isRegularCustomer,
+      customShippingCents: isRegularCustomer ? parsedCustomShippingCents : null,
       shippingStreet: hasShippingAddress ? optional("shippingStreet") : null,
       shippingHouseNumber: hasShippingAddress ? optional("shippingHouseNumber") : null,
       shippingPostalCode: hasShippingAddress ? optional("shippingPostalCode") : null,
@@ -200,6 +216,66 @@ export function BusinessAccountCreateForm() {
           <input name="shippingEnabled" type="checkbox" className="h-5 w-5 accent-accent" />
           Verzending toestaan voor deze klant
         </label>
+
+        <div className="mt-3 rounded-card border border-border bg-background p-4">
+          <div className="flex flex-wrap items-center gap-3">
+            <button
+              type="button"
+              aria-pressed={isRegularCustomer}
+              onClick={() => {
+                setIsRegularCustomer((previous) => {
+                  const next = !previous;
+                  setShippingCostOpen(next);
+                  if (!next) setCustomShippingInput("");
+                  return next;
+                });
+              }}
+              className={cn(
+                "inline-flex min-h-11 items-center gap-2 rounded-button border px-4 font-heading text-body-sm font-semibold transition-colors duration-hover-fast",
+                isRegularCustomer
+                  ? "border-emerald-300 bg-emerald-50 text-emerald-900"
+                  : "border-border bg-surface text-text hover:border-border-hover",
+              )}
+            >
+              {isRegularCustomer ? "✓ Dit is een vaste klant" : "Dit is een vaste klant"}
+            </button>
+            {isRegularCustomer ? (
+              <button
+                type="button"
+                aria-expanded={shippingCostOpen}
+                onClick={() => setShippingCostOpen((previous) => !previous)}
+                className={cn(
+                  "inline-flex min-h-11 items-center gap-2 rounded-button border px-4 font-heading text-body-sm font-semibold transition-colors duration-hover-fast",
+                  shippingCostOpen
+                    ? "border-accent bg-accent text-contrast"
+                    : "border-border bg-surface text-text hover:border-border-hover",
+                )}
+              >
+                {customShippingInput.trim().length > 0
+                  ? `Verzendkosten: € ${customShippingInput.trim()}`
+                  : "Verzendkosten aanpassen"}
+              </button>
+            ) : null}
+          </div>
+          {isRegularCustomer && shippingCostOpen ? (
+            <div className="mt-3 max-w-xs">
+              <label className={labelClass}>
+                Verzendkosten voor deze klant (€)
+                <input
+                  type="text"
+                  inputMode="decimal"
+                  placeholder="bijv. 4,95 of 0,00"
+                  value={customShippingInput}
+                  onChange={(event) => setCustomShippingInput(event.target.value)}
+                  className={inputClass}
+                />
+              </label>
+              <p className="mt-1 text-xs text-muted">
+                Vul 0,00 in voor gratis verzending, of laat leeg voor het standaardtarief.
+              </p>
+            </div>
+          ) : null}
+        </div>
 
         <label className="mt-3 flex min-h-11 items-center gap-3 text-body-sm font-semibold text-text">
           <input type="checkbox" checked={hasShippingAddress} onChange={(event) => setHasShippingAddress(event.target.checked)} className="h-5 w-5 accent-accent" />

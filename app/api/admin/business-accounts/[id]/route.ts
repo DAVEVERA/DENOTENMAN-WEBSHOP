@@ -7,6 +7,11 @@ import { getAdminSession } from "@/lib/admin-api-auth";
 import { recordAudit } from "@/lib/admin-audit";
 import { isSameOriginMutation } from "@/lib/admin-request-security";
 import { recordBusinessEvent } from "@/lib/business-portal";
+import {
+  MAX_BUSINESS_SHIPPING_CENTS,
+  loadBusinessShippingOverride,
+  saveBusinessShippingOverride,
+} from "@/lib/business-shipping-settings";
 
 const businessAccountPatchSchema = z
   .object({
@@ -30,6 +35,8 @@ const businessAccountPatchSchema = z
     status: z.enum(["PENDING", "APPROVED", "REJECTED", "SUSPENDED"]).optional(),
     notes: z.string().trim().nullable().optional(),
     shippingEnabled: z.boolean().optional(),
+    isRegularCustomer: z.boolean().optional(),
+    customShippingCents: z.number().int().min(0).max(MAX_BUSINESS_SHIPPING_CENTS).nullable().optional(),
     billingStreet: z.string().trim().nullable().optional(),
     billingHouseNumber: z.string().trim().nullable().optional(),
     billingPostalCode: z.string().trim().nullable().optional(),
@@ -59,7 +66,8 @@ export async function GET(
     return NextResponse.json({ error: "NOT_FOUND" }, { status: 404 });
   }
 
-  return NextResponse.json({ businessAccount });
+  const shippingOverride = await loadBusinessShippingOverride(id);
+  return NextResponse.json({ businessAccount, shippingOverride });
 }
 
 export async function PATCH(
@@ -155,13 +163,22 @@ export async function PATCH(
   if (input.shippingCity !== undefined) data.shippingCity = input.shippingCity?.trim() ? input.shippingCity.trim() : null;
   if (input.shippingCountry !== undefined) data.shippingCountry = input.shippingCountry?.trim() ? input.shippingCountry.trim() : null;
 
-  if (Object.keys(data).length === 0) {
+  const hasShippingOverrideChange =
+    input.isRegularCustomer !== undefined || input.customShippingCents !== undefined;
+
+  if (Object.keys(data).length === 0 && !hasShippingOverrideChange) {
     return NextResponse.json({ error: "NO_CHANGES" }, { status: 400 });
   }
 
   try {
-    const updated = await prisma.$transaction(async (tx) => {
-      const businessAccount = await tx.businessAccount.update({ where: { id }, data });
+    const existingOverride = hasShippingOverrideChange
+      ? await loadBusinessShippingOverride(id)
+      : null;
+    const result = await prisma.$transaction(async (tx) => {
+      const businessAccount =
+        Object.keys(data).length > 0
+          ? await tx.businessAccount.update({ where: { id }, data })
+          : existing;
       if ((data.status && data.status !== "APPROVED") || emailChanged) {
         const revokedAt = new Date();
         await tx.businessSession.updateMany({ where: { businessAccountId: id, revokedAt: null }, data: { revokedAt } });
@@ -170,19 +187,45 @@ export async function PATCH(
           await tx.businessAccount.update({ where: { id }, data: { loginLinkRequestedAt: null } });
         }
       }
-      await recordAudit(tx, admin, "BusinessAccount", id, "UPDATE", existing, businessAccount);
+      const nextOverride = hasShippingOverrideChange
+        ? await saveBusinessShippingOverride(
+            tx,
+            id,
+            {
+              isRegularCustomer:
+                input.isRegularCustomer ?? existingOverride?.isRegularCustomer ?? false,
+              customShippingCents:
+                input.customShippingCents !== undefined
+                  ? input.customShippingCents
+                  : (existingOverride?.customShippingCents ?? null),
+            },
+            admin
+          )
+        : undefined;
+      if (Object.keys(data).length > 0) {
+        await recordAudit(tx, admin, "BusinessAccount", id, "UPDATE", existing, businessAccount);
+      }
+      const changedFields = [
+        ...Object.keys(data),
+        ...(input.isRegularCustomer !== undefined ? ["isRegularCustomer"] : []),
+        ...(input.customShippingCents !== undefined ? ["customShippingCents"] : []),
+      ];
       await recordBusinessEvent(tx, {
         businessAccountId: id,
         type: "ACCOUNT_UPDATED",
         actorType: "ADMIN",
         actorName: admin.name,
         summary: `Zakelijk account voor ${businessAccount.companyName} bijgewerkt`,
-        metadata: { fields: Object.keys(data) },
+        metadata: { fields: changedFields },
       });
-      return businessAccount;
+      return { businessAccount, shippingOverride: nextOverride };
     });
 
-    return NextResponse.json({ ok: true, businessAccount: updated });
+    return NextResponse.json({
+      ok: true,
+      businessAccount: result.businessAccount,
+      ...(result.shippingOverride ? { shippingOverride: result.shippingOverride } : {}),
+    });
   } catch (error) {
     if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") {
       return NextResponse.json({ error: "EMAIL_ALREADY_EXISTS" }, { status: 409 });

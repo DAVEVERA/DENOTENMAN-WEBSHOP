@@ -6,6 +6,10 @@ import { BASE_URL } from "@/lib/routes";
 import { buildMollieOrderReference } from "@/lib/order-reference";
 import { businessOrderListIsExpired, calculateBusinessOrderListTotal } from "@/lib/business-portal-contract";
 import { calculateVat } from "@/lib/business-vat";
+import {
+  loadBusinessShippingOverride,
+  resolveBusinessOrderShippingCents,
+} from "@/lib/business-shipping-settings";
 import { recordBusinessEvent } from "@/lib/business-portal";
 import { Prisma } from "@prisma/client";
 import type { BusinessAccount, BusinessOrderListItem } from "@prisma/client";
@@ -132,7 +136,10 @@ export async function createBusinessOrderListCheckout(
   // excl. BTW — the customer must actually pay that plus VAT (or the same
   // amount at 0% for a BE reverse-charge account).
   const subtotalCents = calculateBusinessOrderListTotal(priceResolvedItems);
-  const { totalCents } = calculateVat(subtotalCents, Number(account.vatRatePercent));
+  const { totalCents: itemsTotalCents } = calculateVat(subtotalCents, Number(account.vatRatePercent));
+  const shippingOverride = await loadBusinessShippingOverride(account.id);
+  const shippingCents = resolveBusinessOrderShippingCents(account.shippingEnabled, shippingOverride);
+  const totalCents = itemsTotalCents + shippingCents;
   const itemsData = priceResolvedItems.map(businessOrderItemData);
 
   let order;
@@ -144,6 +151,7 @@ export async function createBusinessOrderListCheckout(
         data: {
           status: "PENDING",
           subtotalCents,
+          shippingCents,
           totalCents,
           molliePaymentId: null,
           paidAt: null,
@@ -161,6 +169,7 @@ export async function createBusinessOrderListCheckout(
           locale: "nl",
           currency: "EUR",
           subtotalCents,
+          shippingCents,
           totalCents,
           contactName: account.contactName,
           contactEmail: account.email,

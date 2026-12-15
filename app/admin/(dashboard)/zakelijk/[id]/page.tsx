@@ -11,6 +11,7 @@ import { BusinessOrderRegenerateInvoiceButton } from "./BusinessOrderRegenerateI
 import { BusinessOrderResendInvoiceEmailButton } from "./BusinessOrderResendInvoiceEmailButton";
 import { RegenerateInvoicePdfButton } from "./RegenerateInvoicePdfButton";
 import { BusinessAccountStatusChip } from "../BusinessAccountStatusChip";
+import { loadBusinessShippingOverride } from "@/lib/business-shipping-settings";
 import {
   formatAmsterdamDate,
   formatAmsterdamDateTime,
@@ -110,6 +111,8 @@ export default async function ZakelijkDetailPage({
     notFound();
   }
 
+  const shippingOverride = await loadBusinessShippingOverride(businessAccount.id);
+
   return (
     <div>
       <div>
@@ -127,6 +130,11 @@ export default async function ZakelijkDetailPage({
             Klantnr. {businessAccount.customerNumber}
           </p>
           <BusinessAccountStatusChip status={businessAccount.status} />
+          {shippingOverride.isRegularCustomer ? (
+            <span className="inline-flex items-center rounded-full border border-emerald-300 bg-emerald-50 px-2.5 py-0.5 text-xs font-semibold text-emerald-900">
+              Vaste klant
+            </span>
+          ) : null}
         </div>
       </div>
 
@@ -147,6 +155,8 @@ export default async function ZakelijkDetailPage({
         currentVatRatePercent={Number(businessAccount.vatRatePercent)}
         currentPeppolParticipantId={businessAccount.peppolParticipantId ?? ""}
         currentShippingEnabled={businessAccount.shippingEnabled}
+        currentIsRegularCustomer={shippingOverride.isRegularCustomer}
+        currentCustomShippingCents={shippingOverride.customShippingCents}
         currentFixedPickupLocationId={businessAccount.fixedPickupLocationId}
         currentPickupFrequency={businessAccount.pickupFrequency}
         currentBillingAddress={{
@@ -554,6 +564,18 @@ export default async function ZakelijkDetailPage({
                   </span>
                 </dd>
               </div>
+              {shippingOverride.isRegularCustomer ? (
+                <div>
+                  <dt className="text-muted">Vaste klant verzendkosten</dt>
+                  <dd className="text-text">
+                    {shippingOverride.customShippingCents === null
+                      ? "Standaardtarief"
+                      : shippingOverride.customShippingCents === 0
+                        ? "Gratis verzending (€ 0,00)"
+                        : formatPrice(shippingOverride.customShippingCents, "nl")}
+                  </dd>
+                </div>
+              ) : null}
               <div>
                 <dt className="text-muted">Verzendadres</dt>
                 <dd className="text-text">

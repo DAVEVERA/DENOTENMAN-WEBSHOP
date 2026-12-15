@@ -9,6 +9,10 @@ import type {
 } from "@prisma/client";
 import { cn } from "@/lib/cn";
 import { resolveVat, type BusinessVatCountry } from "@/lib/business-vat";
+import {
+  formatCentsForInput,
+  parseEuroInputToCents,
+} from "@/lib/business-shipping-settings-shared";
 import { BusinessAccountStatusChip } from "../BusinessAccountStatusChip";
 
 type SaveState = "idle" | "saving" | "saved" | "error";
@@ -244,6 +248,8 @@ export function BusinessAccountSections({
   currentVatRatePercent,
   currentPeppolParticipantId,
   currentShippingEnabled,
+  currentIsRegularCustomer,
+  currentCustomShippingCents,
   currentFixedPickupLocationId,
   currentPickupFrequency,
   currentBillingAddress,
@@ -271,6 +277,8 @@ export function BusinessAccountSections({
   currentVatRatePercent: number;
   currentPeppolParticipantId: string;
   currentShippingEnabled: boolean;
+  currentIsRegularCustomer: boolean;
+  currentCustomShippingCents: number | null;
   currentFixedPickupLocationId: string | null;
   currentPickupFrequency: BusinessPickupFrequency | null;
   currentBillingAddress: AddressFields;
@@ -312,6 +320,15 @@ export function BusinessAccountSections({
   const [shippingEnabled, setShippingEnabled] = useState(
     currentShippingEnabled,
   );
+  const [isRegularCustomer, setIsRegularCustomer] = useState(
+    currentIsRegularCustomer,
+  );
+  const [shippingCostOpen, setShippingCostOpen] = useState(
+    currentIsRegularCustomer && currentCustomShippingCents !== null,
+  );
+  const [customShippingInput, setCustomShippingInput] = useState(
+    formatCentsForInput(currentCustomShippingCents),
+  );
   const [fixedPickupLocationId, setFixedPickupLocationId] = useState(
     currentFixedPickupLocationId ?? "",
   );
@@ -338,8 +355,14 @@ export function BusinessAccountSections({
     vatRegime === currentVatRegime &&
     vatRatePercent === currentVatRatePercent &&
     peppolParticipantId === currentPeppolParticipantId;
+  const parsedCustomShippingCents = isRegularCustomer
+    ? parseEuroInputToCents(customShippingInput)
+    : null;
   const shippingUnchanged =
     shippingEnabled === currentShippingEnabled &&
+    isRegularCustomer === currentIsRegularCustomer &&
+    parsedCustomShippingCents !== "INVALID" &&
+    parsedCustomShippingCents === currentCustomShippingCents &&
     fixedPickupLocationId === (currentFixedPickupLocationId ?? "") &&
     pickupFrequency === (currentPickupFrequency ?? "") &&
     addressUnchanged(shippingAddress, currentShippingAddress);
@@ -403,11 +426,20 @@ export function BusinessAccountSections({
 
   async function handleShippingSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (isRegularCustomer && parsedCustomShippingCents === "INVALID") {
+      setShippingState("error");
+      setShippingError("Vul een geldig bedrag in euro's in (bijvoorbeeld 4,95 of 0,00).");
+      return;
+    }
     setShippingState("saving");
     setShippingError(null);
     try {
       await patchBusinessAccount(businessAccountId, {
         shippingEnabled,
+        isRegularCustomer,
+        customShippingCents: isRegularCustomer
+          ? (parsedCustomShippingCents as number | null)
+          : null,
         fixedPickupLocationId: fixedPickupLocationId || null,
         pickupFrequency: pickupFrequency || null,
         shippingStreet:
@@ -869,6 +901,71 @@ export function BusinessAccountSections({
             op de markt. Zet dit pas aan zodra verzenden voor deze klant
             mogelijk is.
           </p>
+          <div className="mt-4 rounded-card border border-border bg-background p-4">
+            <div className="flex flex-wrap items-center gap-3">
+              <button
+                type="button"
+                aria-pressed={isRegularCustomer}
+                onClick={() => {
+                  setIsRegularCustomer((previous) => {
+                    const next = !previous;
+                    setShippingCostOpen(next);
+                    if (!next) setCustomShippingInput("");
+                    return next;
+                  });
+                  setShippingState("idle");
+                  setShippingError(null);
+                }}
+                className={cn(
+                  "inline-flex min-h-11 items-center gap-2 rounded-button border px-4 font-heading text-body-sm font-semibold transition-colors duration-hover-fast",
+                  isRegularCustomer
+                    ? "border-emerald-300 bg-emerald-50 text-emerald-900"
+                    : "border-border bg-surface text-text hover:border-border-hover",
+                )}
+              >
+                {isRegularCustomer ? "✓ Dit is een vaste klant" : "Dit is een vaste klant"}
+              </button>
+              {isRegularCustomer ? (
+                <button
+                  type="button"
+                  aria-expanded={shippingCostOpen}
+                  onClick={() => setShippingCostOpen((previous) => !previous)}
+                  className={cn(
+                    "inline-flex min-h-11 items-center gap-2 rounded-button border px-4 font-heading text-body-sm font-semibold transition-colors duration-hover-fast",
+                    shippingCostOpen
+                      ? "border-accent bg-accent text-contrast"
+                      : "border-border bg-surface text-text hover:border-border-hover",
+                  )}
+                >
+                  {customShippingInput.trim().length > 0
+                    ? `Verzendkosten: € ${customShippingInput.trim()}`
+                    : "Verzendkosten aanpassen"}
+                </button>
+              ) : null}
+            </div>
+            {isRegularCustomer && shippingCostOpen ? (
+              <div className="mt-3 max-w-xs">
+                <label className={labelClass}>
+                  Verzendkosten voor deze klant (€)
+                  <input
+                    type="text"
+                    inputMode="decimal"
+                    placeholder="bijv. 4,95 of 0,00"
+                    value={customShippingInput}
+                    onChange={(event) => {
+                      setCustomShippingInput(event.target.value);
+                      setShippingState("idle");
+                      setShippingError(null);
+                    }}
+                    className={inputClass}
+                  />
+                </label>
+                <p className="mt-1 text-xs text-muted">
+                  Vul 0,00 in voor gratis verzending, of laat leeg voor het standaardtarief.
+                </p>
+              </div>
+            ) : null}
+          </div>
           <form
             onSubmit={handleShippingSubmit}
             className="mt-3 space-y-4 rounded-card bg-background p-4"

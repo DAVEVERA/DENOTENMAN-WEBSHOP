@@ -8,6 +8,10 @@ import { getAdminSession } from "@/lib/admin-api-auth";
 import { recordAudit } from "@/lib/admin-audit";
 import { isSameOriginMutation } from "@/lib/admin-request-security";
 import { recordBusinessEvent } from "@/lib/business-portal";
+import {
+  MAX_BUSINESS_SHIPPING_CENTS,
+  saveBusinessShippingOverride,
+} from "@/lib/business-shipping-settings";
 import { resolveVat } from "@/lib/business-vat";
 import {
   BUSINESS_LOGO_MAX_FILE_BYTES,
@@ -44,6 +48,14 @@ const businessAccountInputSchema = z
     fixedPickupLocationId: z.enum(["hilvarenbeek", "uden", "antwerpen", "haaren"]).nullable().optional(),
     pickupFrequency: z.enum(["WEEKLY", "BIWEEKLY", "MONTHLY", "ON_REQUEST"]).nullable().optional(),
     shippingEnabled: z.boolean().optional(),
+    isRegularCustomer: z.boolean().optional(),
+    customShippingCents: z
+      .number()
+      .int()
+      .min(0)
+      .max(MAX_BUSINESS_SHIPPING_CENTS)
+      .nullable()
+      .optional(),
     billingStreet: optionalAddressText,
     billingHouseNumber: optionalAddressText,
     billingPostalCode: optionalAddressText,
@@ -176,6 +188,18 @@ export async function POST(request: NextRequest) {
           logoStorageKey,
         },
       });
+
+      if (input.isRegularCustomer) {
+        await saveBusinessShippingOverride(
+          tx,
+          businessAccount.id,
+          {
+            isRegularCustomer: true,
+            customShippingCents: input.customShippingCents ?? null,
+          },
+          admin
+        );
+      }
 
       await recordAudit(tx, admin, "BusinessAccount", businessAccount.id, "CREATE", null, businessAccount);
       await recordBusinessEvent(tx, {
