@@ -10,6 +10,7 @@ import {
   type AftersalesStepContent,
   type AftersalesTriggerValue,
 } from "@/lib/aftersales/schema";
+import { isNonRetryableProviderErrorCode } from "@/lib/aftersales/provider";
 import { renderAftersalesEmail } from "@/lib/aftersales/template";
 import {
   deliverTransactionalEmail,
@@ -237,8 +238,21 @@ export async function processAftersalesDelivery(
     const idempotencyKey = `aftersales-${delivery.id}`;
     const existingLog = await prisma.emailDeliveryLog.findUnique({
       where: { idempotencyKey },
-      select: { id: true, status: true },
+      select: { id: true, status: true, errorCode: true, errorMessage: true },
     });
+    if (
+      existingLog &&
+      (existingLog.status === "REJECTED" ||
+        existingLog.status === "SUPPRESSED" ||
+        existingLog.status === "BOUNCED" ||
+        (existingLog.status === "FAILED" && isNonRetryableProviderErrorCode(existingLog.errorCode)))
+    ) {
+      return markDeliveryFailed(
+        delivery.id,
+        existingLog.errorMessage ||
+          `${existingLog.errorCode ?? existingLog.status}: E-mail geweigerd door provider; automatische retry gestopt.`
+      );
+    }
     const result = existingLog?.status === "FAILED"
       ? await retryTransactionalEmail(existingLog.id)
       : await deliverTransactionalEmail({

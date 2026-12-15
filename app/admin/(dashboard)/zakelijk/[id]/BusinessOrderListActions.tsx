@@ -24,13 +24,19 @@ export function BusinessOrderListActions({ accountId, orderListId, status, deliv
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ action }),
       });
-      const data = (await response.json().catch(() => null)) as { warning?: string; error?: string } | null;
+      const data = (await response.json().catch(() => null)) as { warning?: string; error?: string; deliveryError?: string } | null;
       if (!response.ok) {
         setError(data?.error === "DELIVERY_STATUS_UNKNOWN" ? "Controleer eerst in het e-maillog of de klantmail is verstuurd." : data?.error === "ORDER_ALREADY_PAID" ? "De betaling is al ontvangen. Gebruik de terugbetalingsflow op de concrete bestelling." : data?.error === "PAYMENT_CANCEL_FAILED" ? "De betaling kon niet veilig worden geannuleerd. Controleer eerst de Mollie-status." : "Actie is mislukt. Ververs de pagina en probeer opnieuw.");
         router.refresh();
         return;
       }
-      if (data?.warning === "ORDER_LIST_EMAIL_FAILED") setError("De lijst staat klaar, maar de klantmail is niet verzonden. Verstuur de lijst opnieuw zodra de mailprovider beschikbaar is.");
+      if (data?.warning === "ORDER_LIST_EMAIL_FAILED") {
+        setError(
+          data.deliveryError
+            ? `De lijst staat klaar, maar de klantmail is niet verzonden: ${data.deliveryError}`
+            : "De lijst staat klaar, maar de klantmail is niet verzonden. Verstuur de lijst opnieuw zodra de mailprovider beschikbaar is."
+        );
+      }
       router.refresh();
     } catch {
       setError("De verbinding viel weg. De actie is niet bevestigd; ververs de pagina voordat je opnieuw probeert.");

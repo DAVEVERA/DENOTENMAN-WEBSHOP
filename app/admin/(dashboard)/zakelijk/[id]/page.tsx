@@ -403,9 +403,16 @@ export default async function ZakelijkDetailPage({
                       </div>
                     ) : null}
                     {orderList.deliveryStatus === "FAILED" ? (
-                      <p className="mt-3 rounded-card bg-red-50 p-3 text-body-sm font-semibold text-red-700">
-                        De klantmail is niet verzonden. Probeer opnieuw.
-                      </p>
+                      <div className="mt-3 rounded-card bg-red-50 p-3 text-body-sm text-red-700">
+                        <p className="font-semibold">
+                          De klantmail is niet verzonden. Probeer opnieuw.
+                        </p>
+                        {orderList.deliveryError ? (
+                          <p className="mt-1 text-xs text-red-800">
+                            Reden: {orderList.deliveryError}
+                          </p>
+                        ) : null}
+                      </div>
                     ) : null}
                     <div className="mt-3 flex flex-wrap items-center gap-2">
                       <Link

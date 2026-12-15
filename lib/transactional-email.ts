@@ -10,6 +10,7 @@ import { prisma } from "@/lib/prisma";
 import {
   aftersalesProviderStatus,
   checkTransactionalProviderReadiness,
+  isNonRetryableProviderErrorCode,
   sendAftersalesMail,
   TransactionalProviderError,
 } from "@/lib/aftersales/provider";
@@ -178,6 +179,9 @@ async function attemptExistingDelivery(
   } catch (error) {
     const normalized = failure(error);
     const completedAt = new Date();
+    const terminalStatus: EmailDeliveryStatus = isNonRetryableProviderErrorCode(normalized.code)
+      ? "REJECTED"
+      : "FAILED";
     await prisma.$transaction([
       prisma.emailDeliveryAttempt.update({
         where: { id: attempt.id },
@@ -191,7 +195,7 @@ async function attemptExistingDelivery(
       prisma.emailDeliveryLog.update({
         where: { id: logId },
         data: {
-          status: "FAILED",
+          status: terminalStatus,
           errorCode: normalized.code,
           errorMessage: normalized.message.slice(0, 2000),
         },
@@ -240,6 +244,14 @@ export async function deliverTransactionalEmail(
 export async function retryTransactionalEmail(logId: string): Promise<TransactionalEmailResult> {
   const existing = await prisma.emailDeliveryLog.findUnique({ where: { id: logId } });
   if (!existing) throw new Error("EMAIL_LOG_NOT_FOUND");
+  if (isNonRetryableProviderErrorCode(existing.errorCode)) {
+    return {
+      status: "failed",
+      logId: existing.id,
+      code: existing.errorCode ?? "NON_RETRYABLE_REJECT",
+      error: existing.errorMessage ?? "E-mail is definitief geweigerd door de provider en wordt niet automatisch opnieuw verzonden.",
+    };
+  }
   if (existing.status !== "FAILED") {
     return {
       status: existing.status === "PENDING" ? "pending" : "duplicate",

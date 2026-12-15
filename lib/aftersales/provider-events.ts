@@ -21,6 +21,9 @@ type MandrillWebhookEvent = {
     _id?: unknown;
     state?: unknown;
     reject_reason?: unknown;
+    bounce_description?: unknown;
+    diag?: unknown;
+    subaccount?: unknown;
   };
 };
 
@@ -81,7 +84,8 @@ export function verifyMandrillSignature(input: {
 }
 
 function boundedReasonCode(event: MandrillWebhookEvent): string | null {
-  const candidate = event.msg?.reject_reason ?? event.msg?.state;
+  const candidate =
+    event.msg?.reject_reason ?? event.msg?.bounce_description ?? event.msg?.state;
   if (typeof candidate !== "string") return null;
 
   const normalized = candidate
@@ -213,6 +217,13 @@ export async function recordMandrillDeliveryEvents(
       left.event.occurredAt.getTime() - right.event.occurredAt.getTime()
     );
     for (const { event, deliveryId } of ordered) {
+      const errorUpdate =
+        event.type === "BOUNCED" ||
+        event.type === "REJECTED" ||
+        event.type === "SUPPRESSED" ||
+        event.type === "COMPLAINED"
+          ? { errorCode: event.reasonCode ?? event.providerEvent }
+          : {};
       await transaction.emailDeliveryLog.updateMany({
         where: {
           id: deliveryId,
@@ -226,6 +237,7 @@ export async function recordMandrillDeliveryEvents(
           status: event.type,
           providerStatus: event.providerEvent,
           lastProviderEventAt: event.occurredAt,
+          ...errorUpdate,
           ...timestampUpdate(event),
         },
       });

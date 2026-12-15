@@ -17,6 +17,65 @@ export type AftersalesProviderResult = {
   providerStatus: string;
 };
 
+export const DEFAULT_TRANSACTIONAL_SUBACCOUNT = "transactional";
+
+const PURE_TRANSACTIONAL_TRIGGERS = new Set([
+  "ORDER_PAID",
+  "ORDER_CONFIRMATION",
+  "ORDER_FULFILLED",
+  "ORDER_CANCELLED",
+  "BUSINESS_INVITATION",
+  "BUSINESS_ORDER_LIST",
+  "BUSINESS_ORDER_LIST_CHANGED",
+  "BUSINESS_PRICE_REQUESTED",
+  "BUSINESS_ORDER_PAID",
+  "BUSINESS_ORDER_FULFILLED",
+  "BUSINESS_INVOICE",
+  "ADMIN_ORDER_NOTIFICATION",
+  "MANUAL_MESSAGE",
+  "NEWSLETTER_CONFIRM",
+]);
+
+const NON_RETRYABLE_PROVIDER_ERROR_CODES = new Set([
+  "unsub",
+  "hard-bounce",
+  "hard_bounce",
+  "soft-bounce",
+  "soft_bounce",
+  "spam",
+  "invalid-sender",
+  "invalid_sender",
+  "rule",
+  "unsigned",
+  "test-mode-limit",
+  "mailchimp_rejected",
+  "recipient_mismatch",
+  "order_required",
+  "order_not_found",
+]);
+
+export function resolveMandrillSubaccount(
+  trigger: string,
+  env: Record<string, string | undefined> = process.env
+): string | undefined {
+  const configured = env.MAILCHIMP_TRANSACTIONAL_SUBACCOUNT?.trim();
+  if (configured && /^(off|none|false)$/iu.test(configured)) {
+    return undefined;
+  }
+  const normalizedTrigger = trigger.trim().toUpperCase();
+  if (!PURE_TRANSACTIONAL_TRIGGERS.has(normalizedTrigger)) {
+    return undefined;
+  }
+  return configured || DEFAULT_TRANSACTIONAL_SUBACCOUNT;
+}
+
+export function isNonRetryableProviderErrorCode(
+  code: string | null | undefined
+): boolean {
+  if (!code) return false;
+  return NON_RETRYABLE_PROVIDER_ERROR_CODES.has(code.trim().toLowerCase());
+}
+
 export class TransactionalProviderError extends Error {
   constructor(
     message: string,
@@ -69,6 +128,7 @@ async function sendWithMailchimp(payload: AftersalesMailPayload): Promise<Afters
   }
 
   const from = sender();
+  const subaccount = resolveMandrillSubaccount(payload.trigger);
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 15_000);
   try {
@@ -81,6 +141,7 @@ async function sendWithMailchimp(payload: AftersalesMailPayload): Promise<Afters
         message: {
           from_email: from.email,
           from_name: from.name,
+          ...(subaccount ? { subaccount } : {}),
           ...(from.replyTo ? { headers: { "Reply-To": from.replyTo } } : {}),
           to: [{ email: payload.to, type: "to" }],
           subject: payload.subject,
@@ -135,8 +196,11 @@ async function sendWithMailchimp(payload: AftersalesMailPayload): Promise<Afters
       const reason = "reject_reason" in result
         ? String(result.reject_reason || "onbekend")
         : "onbekend";
+      const detail = status && reason !== "onbekend"
+        ? `${status}: ${reason}`
+        : status || reason;
       throw new TransactionalProviderError(
-        `Mailchimp heeft de mail niet geaccepteerd (${status || reason})`,
+        `Mailchimp heeft de mail niet geaccepteerd (${detail})`,
         reason === "onbekend" ? "MAILCHIMP_REJECTED" : reason,
         false
       );

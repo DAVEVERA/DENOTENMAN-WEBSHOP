@@ -207,19 +207,42 @@ export async function PATCH(
         data: { deliveryStatus: "FAILED", deliveryError: message.slice(0, 2000) },
       });
       console.error("Business order-list email failed before provider completion", { orderListId, error });
-      return NextResponse.json({ ok: true, orderList: updated, warning: "ORDER_LIST_EMAIL_FAILED" }, { status: 202 });
+      return NextResponse.json({ ok: true, orderList: updated, warning: "ORDER_LIST_EMAIL_FAILED", deliveryError: message.slice(0, 500) }, { status: 202 });
     }
     if (delivery.status === "failed") {
       await prisma.businessOrderList.updateMany({
         where: { id: orderListId, businessAccountId: id, version: updated.version, status: "SENT", deliveryStatus: "SENDING" },
         data: { deliveryStatus: "FAILED", deliveryError: delivery.error.slice(0, 2000) },
       });
-      return NextResponse.json({ ok: true, orderList: updated, warning: "ORDER_LIST_EMAIL_FAILED" }, { status: 202 });
+      console.error("Business order-list email rejected by provider", {
+        orderListId,
+        code: delivery.code,
+        error: delivery.error,
+      });
+      return NextResponse.json(
+        {
+          ok: true,
+          orderList: updated,
+          warning: "ORDER_LIST_EMAIL_FAILED",
+          deliveryCode: delivery.code,
+          deliveryError: delivery.error.slice(0, 500),
+        },
+        { status: 202 }
+      );
     }
     if (delivery.status === "accepted") {
       await prisma.businessOrderList.updateMany({
         where: { id: orderListId, businessAccountId: id, version: updated.version, status: "SENT", deliveryStatus: "SENDING" },
         data: { deliveryStatus: "ACCEPTED", providerMessageId: delivery.providerMessageId, deliveryError: null },
+      });
+    } else if (delivery.status === "duplicate") {
+      const nextStatus = delivery.deliveryStatus === "ACCEPTED" || delivery.deliveryStatus === "DELIVERED" ? "ACCEPTED" : "FAILED";
+      await prisma.businessOrderList.updateMany({
+        where: { id: orderListId, businessAccountId: id, version: updated.version, status: "SENT", deliveryStatus: "SENDING" },
+        data: {
+          deliveryStatus: nextStatus,
+          deliveryError: nextStatus === "FAILED" ? `Eerdere verzendpoging had status ${delivery.deliveryStatus}.` : null,
+        },
       });
     }
   }
