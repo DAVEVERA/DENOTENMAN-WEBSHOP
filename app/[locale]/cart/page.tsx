@@ -2,10 +2,8 @@ import { cookies } from "next/headers";
 import { notFound } from "next/navigation";
 import { isLocale } from "@/lib/i18n";
 import { Container } from "@/components/ui/Container";
-import {
-  CartPanel,
-  DEFAULT_EMPTY_CART_CATEGORIES,
-} from "@/components/cart/CartPanel";
+import { CartPanel } from "@/components/cart/CartPanel";
+import { DEFAULT_EMPTY_CART_CATEGORIES } from "@/lib/empty-cart-categories";
 import { COUNTRY_PREFERENCE_COOKIE, parseCountryPreference } from "@/lib/country-preference";
 import { findCategoryByCanonicalSlug } from "@/lib/categoryGroups";
 import { getCategoryNavigation } from "@/lib/queries";
