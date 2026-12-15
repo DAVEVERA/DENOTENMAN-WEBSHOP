@@ -60,11 +60,9 @@ export default async function AdminDashboardPage() {
       <p role="alert" className="mb-5 flex flex-wrap items-center gap-x-3 gap-y-2 rounded-card border border-red-300 bg-red-50 p-3 text-body-sm font-semibold text-red-900">
         <span className="min-w-0 flex-1">
           <strong className="font-heading">Openstaand bedrag: {formatPrice(developerInvoices.totalCents, "nl")}.</strong>{" "}
-          {developerInvoices.dueToday
-            ? "Vandaag is de laatste dag van de betaaltermijn van 14 dagen. Betaal de factuur vandaag."
-            : developerInvoices.overdue
-              ? "De vervaldatum is verstreken. Betaal de factuur direct."
-              : "Betaal de factuur uiterlijk op de vervaldatum."}
+          {developerInvoices.overdue
+            ? "De vervaldatum is verstreken. Betaal de factuur direct."
+            : "Vandaag is de laatste dag van de betaaltermijn van 14 dagen. Betaal de factuur vandaag."}
           {" "}(Waarvan btw {formatPrice(developerInvoices.vatCents, "nl")})
         </span>
         <Link href="/admin/ontwikkelaarsfacturen" className="inline-flex min-h-11 items-center rounded-button bg-red-700 px-4 font-heading text-body-sm font-bold text-white hover:bg-red-800">Vandaag betalen</Link>
