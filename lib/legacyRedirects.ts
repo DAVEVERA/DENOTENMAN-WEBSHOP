@@ -68,6 +68,7 @@ const categoryPaths: [string, string][] = [
 
 // Products that were renamed between the old and new catalog.
 const renamedProducts: [string, string][] = [
+  ["chocolade-truffels", "chocolade-slagroomtruffels"],
   ["cranberrys-zonder-suiker", "cranberrys"],
   ["gemengde-bloemenhoning-cra%C2%A8me", "gemengde-bloemenhoning-creme"],
   ["kleine-vliespindas-gezouten", "gebrande-vliespindas-gezouten"],
@@ -90,7 +91,6 @@ const discontinuedProducts: [string, string][] = [
   ["blauwe-bessen", "gedroogde-vruchten"],
   ["bosbessen", "gedroogde-vruchten"],
   ["chocolade-pindarotsjes-caramel-zeezout", "chocolade-zoet"],
-  ["chocolade-truffels", "chocolade-zoet"],
   ["dadelstroop", "honing-natuurvoeding"],
   ["gembersiroop", "honing-natuurvoeding"],
   ["gembersnippers", "gedroogde-vruchten"],
