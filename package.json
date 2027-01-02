@@ -24,7 +24,8 @@
     "test:product-images": "tsx --test tests/product-image-migration*.test.ts",
     "test:transactional-email": "node scripts/run-transactional-email-tests.cjs",
     "seo:fix-french-slugs": "tsx scripts/fix-french-slugs.ts",
-    "catalog:sync-menu-taxonomy": "tsx scripts/sync-menu-taxonomy.ts"
+    "catalog:sync-menu-taxonomy": "tsx scripts/sync-menu-taxonomy.ts",
+    "business:import-vep-restaurants": "tsx scripts/import-vep-restaurants.ts"
   },
   "prisma": {
     "seed": "tsx prisma/seed.ts"

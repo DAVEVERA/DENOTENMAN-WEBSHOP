@@ -17,7 +17,9 @@ const PICKUP_LOCATIONS = [
   { value: "haaren", label: "Haaren (NB)" },
 ] as const;
 
-export function BusinessAccountCreateForm() {
+export type CreateFormPortal = { id: string; slug: string; name: string };
+
+export function BusinessAccountCreateForm({ portal }: { portal?: CreateFormPortal | null }) {
   const router = useRouter();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -69,6 +71,9 @@ export function BusinessAccountCreateForm() {
       businessNewsletterOptIn: form.get("businessNewsletterOptIn") === "on",
       notes: optional("notes"),
       status: "APPROVED",
+      // An account created from within a portal stays inside that portal.
+      portalId: portal?.id ?? null,
+      memberNumber: optional("memberNumber"),
     };
 
     const formData = new FormData();
@@ -115,7 +120,21 @@ export function BusinessAccountCreateForm() {
           <Field label="Contactpersoon" name="contactName" autoComplete="name" />
           <Field label="Zakelijk e-mailadres" name="email" type="email" autoComplete="email" />
           <Field label="Telefoonnummer (optioneel)" name="phone" type="tel" autoComplete="tel" required={false} />
+          {portal ? (
+            <Field
+              label="Lidnummer (optioneel)"
+              name="memberNumber"
+              required={false}
+              autoComplete="off"
+            />
+          ) : null}
         </div>
+        {portal ? (
+          <p className="mt-3 rounded-button border border-border bg-background px-3 py-2 text-body-sm text-muted">
+            Dit account komt in het afgeschermde portaal <strong className="text-text">{portal.name}</strong> en
+            verschijnt niet bij de gewone zakelijke klanten.
+          </p>
+        ) : null}
       </CreateSection>
 
       <CreateSection

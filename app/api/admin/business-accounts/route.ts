@@ -8,6 +8,7 @@ import { getAdminSession } from "@/lib/admin-api-auth";
 import { recordAudit } from "@/lib/admin-audit";
 import { isSameOriginMutation } from "@/lib/admin-request-security";
 import { recordBusinessEvent } from "@/lib/business-portal";
+import { canOpenBusinessPortal } from "@/lib/business-portals";
 import { resolveVat } from "@/lib/business-vat";
 import {
   BUSINESS_LOGO_MAX_FILE_BYTES,
@@ -57,8 +58,22 @@ const businessAccountInputSchema = z
     businessNewsletterOptIn: z.boolean().optional(),
     status: z.enum(["PENDING", "APPROVED", "REJECTED", "SUSPENDED"]).optional(),
     notes: z.string().trim().max(4_000).nullable().optional(),
+    /** Puts the account in a cordoned-off portal instead of the general environment. */
+    portalId: z.string().trim().min(1).max(60).nullable().optional(),
+    isPortalUmbrella: z.boolean().optional(),
+    memberNumber: optionalShortText,
+    websiteUrl: z.string().trim().url().max(500).nullable().optional(),
   })
-  .strict();
+  .strict()
+  .superRefine((value, context) => {
+    if (value.isPortalUmbrella && !value.portalId) {
+      context.addIssue({
+        code: "custom",
+        path: ["isPortalUmbrella"],
+        message: "Een overkoepelend account hoort bij een portaal.",
+      });
+    }
+  });
 
 export async function GET(request: NextRequest) {
   const admin = await getAdminSession(request);
@@ -111,6 +126,20 @@ export async function POST(request: NextRequest) {
   }
 
   const input = parsed.data;
+  if (input.portalId) {
+    const portal = await prisma.businessPortal.findUnique({
+      where: { id: input.portalId },
+      select: { id: true, isActive: true },
+    });
+    if (!portal || !portal.isActive) {
+      return NextResponse.json({ error: "PORTAL_NOT_FOUND" }, { status: 400 });
+    }
+    // A portal is cordoned off from the general environment, so only the roles
+    // that may open it may put accounts in it.
+    if (!canOpenBusinessPortal(admin.role)) {
+      return NextResponse.json({ error: "FORBIDDEN" }, { status: 403 });
+    }
+  }
   const country = input.country ?? "NL";
   const vatDefaults = resolveVat(country);
   const id = randomUUID();
@@ -173,6 +202,10 @@ export async function POST(request: NextRequest) {
           businessNewsletterConsentAt: input.businessNewsletterOptIn ? new Date() : null,
           status: input.status ?? "PENDING",
           notes: input.notes?.trim() ? input.notes.trim() : null,
+          portalId: input.portalId ?? null,
+          isPortalUmbrella: input.isPortalUmbrella ?? false,
+          memberNumber: input.memberNumber?.trim() ? input.memberNumber.trim() : null,
+          websiteUrl: input.websiteUrl?.trim() ? input.websiteUrl.trim() : null,
           logoStorageKey,
         },
       });
