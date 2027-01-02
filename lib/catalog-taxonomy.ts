@@ -38,6 +38,11 @@ const nutFamilyByProductSku: Readonly<Record<string, NutFamilySlug>> = {
   "NOT-1022-200-P": "macadamias",
   "NOT-1023-200-P": "macadamias",
   "NOT-1024-1000-P": "walnoten",
+  // Products added after the original list. Newer SKUs carry no "-P" suffix.
+  "NOT-1025-1000": "cashewnoten",
+  "NOT-1026-1000": "macadamias",
+  "NOT-1027-1000": "amandelen",
+  "NOT-1028": "pistachenoten",
 };
 
 export function getNutFamilyForProductSku(sku: string): NutFamilySlug | undefined {
@@ -96,6 +101,19 @@ const chocolatePlacementByProductSku: Readonly<Record<string, ChocolatePlacement
   "CHO-5028-250-P": "studenten-flikken",
   "CHO-5029-250-P": "studenten-flikken",
   "CHO-5030-350-P": "chocolade",
+  // The 250 g marzipan follows its own 500 g sibling above.
+  "CHO-5009-250": "snoep-nougat",
+  // Chocolate-coated products with no family of their own sit in the
+  // general Chocolade category, like CHO-5030 above.
+  "CHO-5032-250": "chocolade",
+  "CHO-5033-250": "chocolade",
+  "CHO-5034-250": "chocolade",
+  "CHO-5035-250": "chocolade",
+  "CHO-5036-250": "chocolade",
+  "CHO-5037": "chocolade",
+  "CHO-5039": "chocolade",
+  "CHO-5041": "chocolade",
+  "CHO-5045": "chocolade",
 };
 
 export function getChocolatePlacementForProductSku(
@@ -132,6 +150,7 @@ const seedPlacementByProductSku: Readonly<Record<string, SeedPlacementSlug>> = {
   "PIT-7011-250-P": "hennepzaad",
   "PIT-7012-250-P": "sesamzaad",
   "PIT-7013-VAR-P": "maanzaad",
+  "PIT-7014": "pijnboompitten",
 };
 
 export function getSeedPlacementForProductSku(

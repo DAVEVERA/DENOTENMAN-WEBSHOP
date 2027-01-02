@@ -13,6 +13,12 @@ import {
 
 const prisma = new PrismaClient();
 const applyChanges = process.argv.includes("--apply");
+/**
+ * Skip products that have no place in the taxonomy instead of refusing to run.
+ * The release uses this so a newly added product can never block a deployment;
+ * a manual run stays strict, which is what keeps the taxonomy complete.
+ */
+const skipUnmapped = process.argv.includes("--skip-unmapped");
 
 type Translation = { name: string; slug: string; description: string };
 type CategoryDefinition = {
@@ -544,9 +550,38 @@ async function buildPlan() {
       );
     }
   }
-  const assignments = products.map((product) => ({ ...product, leafSlugs: assignmentsForSku(product.sku) }));
-  const uncovered = assignments.filter((assignment) => assignment.leafSlugs.length === 0);
-  if (uncovered.length > 0) throw new Error(`Ongedekte SKU's: ${uncovered.map((item) => item.sku).join(", ")}`);
+  // Every unplaceable SKU is collected first, so one new product yields the
+  // whole list in one go instead of a new error on each run.
+  const unmapped: Array<{ sku: string; reason: string }> = [];
+  const assignments = products.flatMap((product) => {
+    let leafSlugs: string[];
+    try {
+      leafSlugs = assignmentsForSku(product.sku);
+    } catch (error) {
+      unmapped.push({ sku: product.sku, reason: error instanceof Error ? error.message : String(error) });
+      return [];
+    }
+    if (leafSlugs.length === 0) {
+      unmapped.push({ sku: product.sku, reason: "Geen categorie vastgelegd." });
+      return [];
+    }
+    return [{ ...product, leafSlugs }];
+  });
+
+  if (unmapped.length > 0) {
+    const list = unmapped.map((item) => `  - ${item.sku}: ${item.reason}`).join("\n");
+    if (!skipUnmapped) {
+      throw new Error(
+        `${unmapped.length} SKU('s) hebben geen plek in de menutaxonomie. Vul ze aan in lib/catalog-taxonomy.ts:\n${list}`
+      );
+    }
+    // In a release, a product nobody categorised yet must not stop the
+    // deployment. Its existing category links are left exactly as they are.
+    console.warn(
+      `LET OP: ${unmapped.length} SKU('s) staan niet in de menutaxonomie en zijn overgeslagen.\n${list}`
+    );
+  }
+
   return { categories, products, assignments };
 }
 
@@ -711,6 +746,7 @@ async function main() {
   const activeAssignments = plan.assignments.filter((item) => item.isActive);
   console.log(JSON.stringify({
     mode: applyChanges ? "apply" : "dry-run",
+    skipUnmapped,
     categoriesCreatedOrUpdated: definitions.length,
     productsCovered: plan.assignments.length,
     activeProductsCovered: activeAssignments.length,
