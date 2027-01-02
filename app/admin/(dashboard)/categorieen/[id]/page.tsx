@@ -1,7 +1,12 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { prisma } from "@/lib/prisma";
-import { CategoryEditForm } from "./CategoryEditForm";
+import {
+  CategoryEditForm,
+  type CategoryFaqDraft,
+  type CategoryLocaleContent,
+} from "./CategoryEditForm";
+import { locales, type Locale } from "@/lib/i18n";
 import { collectDescendantCategoryIds } from "@/lib/category-hierarchy";
 
 export default async function AdminCategoryEditPage({
@@ -15,6 +20,10 @@ export default async function AdminCategoryEditPage({
     where: { id },
     include: {
       translations: true,
+      faqs: {
+        include: { translations: true },
+        orderBy: [{ sortOrder: "asc" }, { createdAt: "asc" }],
+      },
       productCategories: {
         include: {
           product: { include: { translations: true } },
@@ -73,11 +82,38 @@ export default async function AdminCategoryEditPage({
           <CategoryEditForm
             category={{
               id: category.id,
-              name: nl?.name ?? "",
-              description: nl?.description ?? "",
               sortOrder: category.sortOrder,
               isActive: category.isActive,
               parentId: category.parentId,
+              locales: Object.fromEntries(
+                locales.map((locale) => {
+                  const translation = category.translations.find((entry) => entry.locale === locale);
+                  return [
+                    locale,
+                    {
+                      name: translation?.name ?? "",
+                      description: translation?.description ?? "",
+                      bodyHtml: translation?.bodyHtml ?? "",
+                    },
+                  ];
+                })
+              ) as Record<Locale, CategoryLocaleContent>,
+              faqs: category.faqs.map((faq) => ({
+                id: faq.id,
+                isActive: faq.isActive,
+                translations: Object.fromEntries(
+                  locales.map((locale) => {
+                    const translation = faq.translations.find((entry) => entry.locale === locale);
+                    return [
+                      locale,
+                      {
+                        question: translation?.question ?? "",
+                        answerHtml: translation?.answerHtml ?? "",
+                      },
+                    ];
+                  })
+                ) as CategoryFaqDraft["translations"],
+              })),
             }}
             parentOptions={parentOptions.map((parent) => ({
               id: parent.id,

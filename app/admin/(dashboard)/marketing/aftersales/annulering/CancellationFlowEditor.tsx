@@ -2,12 +2,24 @@
 
 import { useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
+import { Image as ImageIcon } from "lucide-react";
 import { cn } from "@/lib/cn";
+import type { Locale } from "@/lib/i18n";
 import {
+  CANCELLATION_TOKENS,
   renderCancellationEmail,
   type CancellationFlowConfig,
+  type CancellationLocaleContent,
   type CancellationStepConfig,
 } from "@/lib/aftersales/cancellation-flow";
+import type { AftersalesRow } from "@/lib/aftersales/schema";
+import { blockTextKey } from "@/lib/aftersales/schema";
+import {
+  AftersalesCanvasEditor,
+  applyMediaUrlToCanvas,
+  type CanvasMediaTarget,
+} from "@/components/admin-panel/aftersales/AftersalesCanvasEditor";
+import { MediaLibraryDialog } from "@/components/admin-panel/aftersales/MediaLibraryDialog";
 
 type Props = {
   initialConfig: CancellationFlowConfig;
@@ -28,16 +40,22 @@ const STEP_META: Record<StepKey, { title: string; description: string; previewKi
   },
 };
 
+const localeLabels: Record<Locale, string> = { nl: "Nederlands", en: "Engels", fr: "Frans" };
+const localeOrder: Locale[] = ["nl", "en", "fr"];
+
 export function CancellationFlowEditor({ initialConfig }: Props) {
   const router = useRouter();
   const [config, setConfig] = useState<CancellationFlowConfig>(initialConfig);
   const [activeTab, setActiveTab] = useState<StepKey>("fullCancellation");
+  const [locale, setLocale] = useState<Locale>("nl");
+  const [mediaPickerFor, setMediaPickerFor] = useState<"logo" | CanvasMediaTarget | null>(null);
   const [saving, setSaving] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const step = config[activeTab];
   const meta = STEP_META[activeTab];
+  const content = step.locales[locale];
 
   function updateStep(patch: Partial<CancellationStepConfig>) {
     setConfig((prev) => ({
@@ -46,6 +64,32 @@ export function CancellationFlowEditor({ initialConfig }: Props) {
     }));
     setNotice(null);
     setError(null);
+  }
+
+  function updateContent(patch: Partial<CancellationLocaleContent>) {
+    updateStep({
+      locales: { ...step.locales, [locale]: { ...content, ...patch } },
+    });
+  }
+
+  function updateCanvas(updater: (rows: AftersalesRow[]) => AftersalesRow[]) {
+    updateStep({ canvas: { rows: updater(step.canvas.rows) } });
+  }
+
+  function updateBlockText(key: string, value: string) {
+    updateContent({ blockText: { ...content.blockText, [key]: value } });
+  }
+
+  function pickMedia(url: string) {
+    if (mediaPickerFor === "logo") {
+      setConfig((prev) => ({ ...prev, logoUrl: url }));
+      setNotice(null);
+      setError(null);
+    } else if (mediaPickerFor) {
+      const target = mediaPickerFor;
+      updateCanvas((rows) => applyMediaUrlToCanvas(rows, target, url));
+    }
+    setMediaPickerFor(null);
   }
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
@@ -64,7 +108,7 @@ export function CancellationFlowEditor({ initialConfig }: Props) {
       if (!response.ok) {
         setError(
           body?.error === "VALIDATION_ERROR"
-            ? "Controleer de verplichte velden in beide stappen."
+            ? "Controleer de verplichte velden in beide stappen en in elke taal."
             : "Opslaan mislukt. Probeer het opnieuw."
         );
         return;
@@ -86,6 +130,7 @@ export function CancellationFlowEditor({ initialConfig }: Props) {
       orderNumber: "DN-2026-00412",
       refundAmountCents: meta.previewKind === "full" ? 3495 : 1250,
       reason: meta.previewKind === "full" ? "Op verzoek van klant" : "Artikel tijdelijk niet op voorraad",
+      locale,
       cancelledItems:
         meta.previewKind === "full"
           ? [
@@ -124,6 +169,36 @@ export function CancellationFlowEditor({ initialConfig }: Props) {
             {config.isActive ? "Actief" : "Inactief"}
           </button>
         </div>
+
+        <div className="mt-4 flex flex-wrap items-center gap-3 border-t border-border pt-4">
+          <p className="text-xs font-bold uppercase tracking-heading text-muted">Logo in mailheader</p>
+          {config.logoUrl ? (
+            <img
+              src={config.logoUrl}
+              alt="Logo"
+              className="h-8 w-auto rounded border border-border bg-white p-1"
+            />
+          ) : (
+            <span className="text-body-sm text-muted">Standaard &quot;DE NOTENMAN&quot;-tekst</span>
+          )}
+          <button
+            type="button"
+            onClick={() => setMediaPickerFor("logo")}
+            className="inline-flex min-h-9 items-center gap-1.5 rounded-button border border-border bg-background px-3 text-xs font-semibold"
+          >
+            <ImageIcon size={14} aria-hidden="true" />
+            Kies uit mediabibliotheek
+          </button>
+          {config.logoUrl ? (
+            <button
+              type="button"
+              onClick={() => setConfig((prev) => ({ ...prev, logoUrl: null }))}
+              className="text-xs font-semibold text-red-700"
+            >
+              Verwijder logo
+            </button>
+          ) : null}
+        </div>
       </div>
 
       <div className="flex flex-wrap gap-2" role="tablist" aria-label="Annuleringsstappen">
@@ -157,7 +232,7 @@ export function CancellationFlowEditor({ initialConfig }: Props) {
         })}
       </div>
 
-      <div className="grid gap-6 lg:grid-cols-2">
+      <div className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_minmax(0,420px)]">
         <div className="space-y-4 rounded-panel border border-border bg-surface p-5">
           <div className="flex items-start justify-between gap-3">
             <div>
@@ -175,6 +250,26 @@ export function CancellationFlowEditor({ initialConfig }: Props) {
             </label>
           </div>
 
+          <div className="flex flex-wrap gap-2" role="tablist" aria-label="Taal van e-mail">
+            {localeOrder.map((item) => (
+              <button
+                key={item}
+                type="button"
+                role="tab"
+                aria-selected={locale === item}
+                onClick={() => setLocale(item)}
+                className={cn(
+                  "min-h-11 rounded-button px-4 font-heading text-body-sm font-semibold",
+                  locale === item
+                    ? "bg-contrast text-white"
+                    : "border border-border bg-background text-text"
+                )}
+              >
+                {localeLabels[item]}
+              </button>
+            ))}
+          </div>
+
           <div>
             <label htmlFor="cancel-subject" className="font-heading text-body-sm font-semibold text-text">
               Onderwerp
@@ -183,52 +278,84 @@ export function CancellationFlowEditor({ initialConfig }: Props) {
               id="cancel-subject"
               type="text"
               required
-              value={step.subject}
-              onChange={(event) => updateStep({ subject: event.target.value })}
+              maxLength={200}
+              value={content.subject}
+              onChange={(event) => updateContent({ subject: event.target.value })}
               className="mt-1 w-full rounded-button border border-border bg-background px-3 py-2 text-body-sm text-text focus:outline-none focus:ring-2 focus:ring-accent"
             />
           </div>
 
           <div>
-            <label htmlFor="cancel-heading" className="font-heading text-body-sm font-semibold text-text">
-              Koptekst
+            <label htmlFor="cancel-preview" className="font-heading text-body-sm font-semibold text-text">
+              Previewtekst
             </label>
             <input
-              id="cancel-heading"
+              id="cancel-preview"
               type="text"
-              required
-              value={step.heading}
-              onChange={(event) => updateStep({ heading: event.target.value })}
+              maxLength={255}
+              value={content.previewText}
+              onChange={(event) => updateContent({ previewText: event.target.value })}
               className="mt-1 w-full rounded-button border border-border bg-background px-3 py-2 text-body-sm text-text focus:outline-none focus:ring-2 focus:ring-accent"
             />
           </div>
 
-          <div>
-            <label htmlFor="cancel-intro" className="font-heading text-body-sm font-semibold text-text">
-              Introductie
-            </label>
-            <textarea
-              id="cancel-intro"
-              rows={2}
-              required
-              value={step.intro}
-              onChange={(event) => updateStep({ intro: event.target.value })}
-              className="mt-1 w-full rounded-button border border-border bg-background px-3 py-2 text-body-sm text-text focus:outline-none focus:ring-2 focus:ring-accent"
-            />
-          </div>
+          <AftersalesCanvasEditor
+            canvas={step.canvas}
+            blockText={content.blockText}
+            tokens={CANCELLATION_TOKENS}
+            onCanvasChange={updateCanvas}
+            onBlockTextChange={updateBlockText}
+            onPickMedia={setMediaPickerFor}
+          />
 
-          <div>
-            <label htmlFor="cancel-body" className="font-heading text-body-sm font-semibold text-text">
-              Berichttekst
-            </label>
-            <textarea
-              id="cancel-body"
-              rows={4}
-              required
-              value={step.body}
-              onChange={(event) => updateStep({ body: event.target.value })}
-              className="mt-1 w-full rounded-button border border-border bg-background px-3 py-2 text-body-sm text-text focus:outline-none focus:ring-2 focus:ring-accent"
-            />
+          <div className="rounded-panel border border-border bg-background p-4">
+            <p className="text-xs font-bold uppercase tracking-heading text-muted">
+              Onderwerp en koptekst voor de plattetekstversie
+            </p>
+            <div className="mt-3 grid grid-cols-1 gap-4 sm:grid-cols-2">
+              <div>
+                <label htmlFor="cancel-heading" className="font-heading text-body-sm font-semibold text-text">
+                  Koptekst
+                </label>
+                <input
+                  id="cancel-heading"
+                  type="text"
+                  required
+                  maxLength={200}
+                  value={content.heading}
+                  onChange={(event) =>
+                    updateContent({
+                      heading: event.target.value,
+                      blockText: { ...content.blockText, [blockTextKey("heading")]: event.target.value },
+                    })
+                  }
+                  className="mt-1 w-full rounded-button border border-border bg-surface px-3 py-2 text-body-sm text-text"
+                />
+              </div>
+              <div>
+                <label htmlFor="cancel-body" className="font-heading text-body-sm font-semibold text-text">
+                  Berichttekst
+                </label>
+                <textarea
+                  id="cancel-body"
+                  rows={3}
+                  required
+                  maxLength={4000}
+                  value={content.body}
+                  onChange={(event) =>
+                    updateContent({
+                      body: event.target.value,
+                      blockText: { ...content.blockText, [blockTextKey("body")]: event.target.value },
+                    })
+                  }
+                  className="mt-1 w-full rounded-button border border-border bg-surface px-3 py-2 text-body-sm text-text"
+                />
+              </div>
+            </div>
+            <p className="mt-2 text-xs text-muted">
+              Deze twee velden houden de kop- en berichttekst van het canvas gelijk, zodat de mail ook
+              leesbaar is in clients zonder HTML.
+            </p>
           </div>
 
           <div>
@@ -238,31 +365,31 @@ export function CancellationFlowEditor({ initialConfig }: Props) {
             <textarea
               id="cancel-footer"
               rows={2}
-              value={step.footer}
-              onChange={(event) => updateStep({ footer: event.target.value })}
+              maxLength={500}
+              value={step.design.footerText}
+              onChange={(event) =>
+                updateStep({ design: { ...step.design, footerText: event.target.value } })
+              }
               className="mt-1 w-full rounded-button border border-border bg-background px-3 py-2 text-body-sm text-text focus:outline-none focus:ring-2 focus:ring-accent"
             />
+            <p className="mt-1 text-xs text-muted">
+              Leeg laten gebruikt de standaardzin in de taal van de klant.
+            </p>
           </div>
-
-          <p className="text-xs text-muted">
-            Beschikbare variabelen:{" "}
-            <code>{"{{customerName}}"}</code>, <code>{"{{orderNumber}}"}</code>,{" "}
-            <code>{"{{refundAmount}}"}</code>, <code>{"{{reasonLine}}"}</code>,{" "}
-            <code>{"{{cancelledItems}}"}</code>
-          </p>
         </div>
 
         <div className="rounded-panel border border-border bg-surface p-5">
           <h3 className="font-heading text-heading-sm text-text">Voorbeeldweergave</h3>
           <p className="mt-1 text-xs text-muted">
-            Onderwerp: <span className="font-semibold text-text">{preview?.subject ?? "—"}</span>
+            Taal: <span className="font-semibold text-text">{localeLabels[locale]}</span> — onderwerp:{" "}
+            <span className="font-semibold text-text">{preview?.subject ?? "—"}</span>
           </p>
           {preview ? (
             <iframe
               title="Voorbeeld annuleringsmail"
               srcDoc={preview.html}
               sandbox=""
-              className="mt-3 h-[420px] w-full rounded-button border border-border bg-background"
+              className="mt-3 h-[520px] w-full rounded-button border border-border bg-background"
             />
           ) : null}
         </div>
@@ -287,6 +414,12 @@ export function CancellationFlowEditor({ initialConfig }: Props) {
           </span>
         ) : null}
       </div>
+
+      <MediaLibraryDialog
+        open={mediaPickerFor !== null}
+        onClose={() => setMediaPickerFor(null)}
+        onPick={pickMedia}
+      />
     </form>
   );
 }

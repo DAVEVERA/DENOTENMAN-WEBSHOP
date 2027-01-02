@@ -6,6 +6,7 @@ import { createElement } from "react";
 import { render } from "react-email";
 import { EmailDeliveryKind, type BusinessActorType, type BusinessEventType, type Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
+import { isPlaceholderBusinessEmail } from "@/lib/business-portals";
 import { BASE_URL } from "@/lib/routes";
 import { deliverTransactionalEmail, type TransactionalEmailResult } from "@/lib/transactional-email";
 import { BusinessInvitationEmail } from "@/emails/BusinessInvitationEmail";
@@ -98,6 +99,15 @@ export async function createBusinessInvitation(input: {
     if (!account) throw new BusinessPortalError("ACCOUNT_NOT_FOUND", "Zakelijk account niet gevonden.");
     if (account.status !== "APPROVED") {
       throw new BusinessPortalError("ACCOUNT_NOT_APPROVED", "Keur het zakelijke account eerst goed.");
+    }
+    // An account prepared before its mailbox was known carries a reserved,
+    // undeliverable address. Inviting it would send a guaranteed bounce, so it
+    // is refused here rather than at the provider.
+    if (isPlaceholderBusinessEmail(account.email)) {
+      throw new BusinessPortalError(
+        "ACCOUNT_EMAIL_PLACEHOLDER",
+        "Dit account heeft nog geen echt e-mailadres. Vul eerst het juiste adres in."
+      );
     }
 
     await tx.businessInvitation.updateMany({
@@ -202,6 +212,9 @@ export async function sendBusinessInvitationEmail(input: {
 }
 
 export async function requestBusinessLoginLink(emailCandidate: string): Promise<void> {
+  // Same reason as in createBusinessInvitation: a reserved address is never a
+  // real customer, so it silently resolves to nothing instead of queueing mail.
+  if (isPlaceholderBusinessEmail(emailCandidate)) return;
   const email = emailCandidate.trim().toLowerCase();
   if (!email || email.length > 320) return;
   const account = await prisma.businessAccount.findFirst({

@@ -1,7 +1,12 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import type { BusinessOrderListStatus } from "@prisma/client";
+import { Lock } from "lucide-react";
 import { prisma } from "@/lib/prisma";
+import {
+  businessEnvironmentPath,
+  isPlaceholderBusinessEmail,
+} from "@/lib/business-portals";
 import { formatPrice } from "@/lib/format";
 import { cn } from "@/lib/cn";
 import { BusinessAccountSections } from "./BusinessAccountSections";
@@ -100,6 +105,7 @@ export default async function ZakelijkDetailPage({
           },
         },
       },
+      portal: { select: { slug: true, name: true, accentColor: true } },
       invitations: { orderBy: { createdAt: "desc" }, take: 5 },
       events: { orderBy: { createdAt: "desc" }, take: 20 },
       invoices: { orderBy: { createdAt: "desc" }, take: 10 },
@@ -114,10 +120,10 @@ export default async function ZakelijkDetailPage({
     <div>
       <div>
         <Link
-          href="/admin/zakelijk"
+          href={businessEnvironmentPath(businessAccount.portal?.slug ?? null)}
           className="font-heading text-body-sm font-semibold text-accent-hover underline underline-offset-4"
         >
-          ← Alle zakelijke accounts
+          ← {businessAccount.portal ? businessAccount.portal.name : "Alle zakelijke accounts"}
         </Link>
         <h1 className="mt-2 text-heading-lg text-text">
           {businessAccount.companyName}
@@ -127,7 +133,26 @@ export default async function ZakelijkDetailPage({
             Klantnr. {businessAccount.customerNumber}
           </p>
           <BusinessAccountStatusChip status={businessAccount.status} />
+          {businessAccount.portal ? (
+            <span
+              className="inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-bold text-white"
+              style={{ backgroundColor: businessAccount.portal.accentColor }}
+            >
+              <Lock className="h-3.5 w-3.5" aria-hidden="true" />
+              {businessAccount.portal.name}
+              {businessAccount.isPortalUmbrella ? " · overkoepelend" : ""}
+            </span>
+          ) : null}
+          {businessAccount.memberNumber ? (
+            <span className="font-mono text-body-sm text-muted">Lid {businessAccount.memberNumber}</span>
+          ) : null}
         </div>
+        {isPlaceholderBusinessEmail(businessAccount.email) ? (
+          <p className="mt-3 rounded-panel border border-accent bg-[#FFF9DA] px-4 py-3 text-body-sm text-text">
+            Dit account is alvast klaargezet: het e-mailadres is nog niet bekend. Vul het echte adres
+            in voordat je een uitnodiging verstuurt — uitnodigen is tot die tijd geblokkeerd.
+          </p>
+        ) : null}
       </div>
 
       <BusinessAccountSections

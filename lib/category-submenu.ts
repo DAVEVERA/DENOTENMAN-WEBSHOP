@@ -1,7 +1,7 @@
 // The submenu of a main category, in one place: the header dropdown and the category
-// pages (tile grid) both read it, so they cannot drift apart. Noten, Muesli and Snacks
-// use the real child categories; Gedroogd fruit, Honing and Notenpasta have no child
-// categories, so their submenu is the fixed list of catalogue filters below.
+// pages (tile grid) both read it, so they cannot drift apart. A main category with real
+// child categories (Noten, Gedroogd fruit, Muesli, Snacks) uses those children; Honing
+// and Notenpasta have none, so their submenu is the fixed list of catalogue filters below.
 
 import type { NavigationCategoryDto } from "@/lib/categoryGroups";
 import { findCategoryByCanonicalSlug } from "@/lib/categoryGroups";
@@ -14,6 +14,7 @@ export type SearchSubcategory = {
   query?: Record<Locale, string>;
 };
 
+/** Fallback only: used while Gedroogd fruit has no child categories yet. */
 export const driedFruitSubcategories: SearchSubcategory[] = [
   { key: "dates", label: { nl: "Dadels", en: "Dates", fr: "Dattes" }, query: { nl: "dadels", en: "dates", fr: "dattes" } },
   { key: "figs", label: { nl: "Vijgen", en: "Figs", fr: "Figues" }, query: { nl: "vijgen", en: "figs", fr: "figues" } },
@@ -86,7 +87,10 @@ export function categorySubmenu(
 ): { root: NavigationCategoryDto | undefined; items: SubmenuItem[] } {
   const root = findCategoryByCanonicalSlug(categories, canonicalSlug);
   if (!root) return { root, items: [] };
-  const definitions = SEARCH_SUBMENUS[canonicalSlug];
+  // Real child categories always win: Gedroogd fruit got its own subcategories
+  // (Dadels, Rozijnen & krenten, ...), so the catalogue-filter list below is
+  // only the fallback for a main category that still has no children.
+  const definitions = root.children.length > 0 ? undefined : SEARCH_SUBMENUS[canonicalSlug];
   if (definitions) return { root, items: searchSubmenuItems(root, definitions, locale) };
   return {
     root,

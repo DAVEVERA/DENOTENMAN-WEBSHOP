@@ -238,6 +238,7 @@ model Category {
 
   translations      CategoryTranslation[]
   productCategories ProductCategory[]
+  faqs              CategoryFaq[]
 
   @@index([parentId])
 }
@@ -250,9 +251,39 @@ model CategoryTranslation {
   name        String
   slug        String
   description String?
+  /// The editorial body of the category page, as rich text from the admin.
+  bodyHtml    String?  @db.Text
 
   @@unique([categoryId, locale])
   @@unique([locale, slug])
+}
+
+/// A question on a category page. Every category - main categories included -
+/// can carry its own set; the storefront renders them as an accordion plus
+/// FAQPage structured data.
+model CategoryFaq {
+  id         String   @id @default(cuid())
+  categoryId String
+  category   Category @relation(fields: [categoryId], references: [id], onDelete: Cascade)
+  sortOrder  Int      @default(0)
+  isActive   Boolean  @default(true)
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  translations CategoryFaqTranslation[]
+
+  @@index([categoryId, isActive, sortOrder])
+}
+
+model CategoryFaqTranslation {
+  id         String      @id @default(cuid())
+  faqId      String
+  faq        CategoryFaq @relation(fields: [faqId], references: [id], onDelete: Cascade)
+  locale     Locale
+  question   String
+  answerHtml String      @db.Text
+
+  @@unique([faqId, locale])
 }
 
 model Product {
@@ -1520,6 +1551,23 @@ enum BusinessPickupFrequency {
   ON_REQUEST
 }
 
+/// A cordoned-off business environment inside the admin: the same screens as
+/// the general one, but scoped to the accounts of one organisation (an
+/// umbrella association and its members), so the two cannot be confused.
+model BusinessPortal {
+  id          String   @id @default(cuid())
+  slug        String   @unique
+  name        String
+  description String?
+  /// Carried on every screen of the portal as its visual cordon.
+  accentColor String   @default("#1F6F4A")
+  isActive    Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  accounts BusinessAccount[]
+}
+
 model BusinessAccount {
   id                          String                   @id @default(cuid())
   customerNumber              String                   @unique @default(dbgenerated("('ZK-' || lpad(nextval('\"BusinessAccount_customerNumber_seq\"'::regclass)::text, 5, '0'))"))
@@ -1570,6 +1618,20 @@ model BusinessAccount {
   /// Same idea as Order.replyToken, carried as z-<token>@<reply domain> on
   /// mail sent from the business account page, which has no order to hang on.
   replyToken                  String?                  @unique
+  /// Null means the general business environment; set, the account lives in
+  /// that cordoned-off portal and is only listed there.
+  portalId                    String?
+  portal                      BusinessPortal?          @relation(fields: [portalId], references: [id])
+  /// The portal's own overarching account (the association itself), as
+  /// opposed to one of its members. At most one per portal.
+  isPortalUmbrella            Boolean                  @default(false)
+  /// The member number the portal's own organisation uses for this account.
+  /// Informational only: the source list is not free of duplicates.
+  memberNumber                String?
+  /// The portal's own stable reference for this account (the slug of its entry
+  /// in the association's register). This is what an import upserts on.
+  externalRef                 String?
+  websiteUrl                  String?
   createdAt                   DateTime                 @default(now())
   updatedAt                   DateTime                 @updatedAt
 
@@ -1580,6 +1642,8 @@ model BusinessAccount {
   invoices             Invoice[]
   cancellationRequests BusinessOrderCancellationRequest[]
   inboundMessages      InboundMessage[]
+
+  @@index([portalId, deletedAt])
 }
 
 model BusinessLoginLinkRateLimit {

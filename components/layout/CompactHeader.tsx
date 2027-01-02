@@ -13,6 +13,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type nl from "@/dictionaries/nl.json";
 import {
+  findGiftRootCategory,
   resolveKiloknallersNavCategory,
   type NavigationCategoryDto,
 } from "@/lib/categoryGroups";
@@ -125,9 +126,25 @@ function withSearchSubcategories(
   };
 }
 
+/**
+ * Gedroogd fruit, Honing and Notenpasta fall back to catalogue-filter links
+ * only while they have no child categories of their own; once the taxonomy
+ * gives them real subcategories those win, exactly as in categorySubmenu.
+ */
+function withChildrenOrSearch(
+  category: NavigationCategoryDto,
+  definitions: SearchSubcategory[],
+  locale: Locale,
+): PreviewCategory {
+  return category.children.length > 0
+    ? category
+    : withSearchSubcategories(category, definitions, locale);
+}
+
 function buildPreviewNavigation(categories: NavigationCategoryDto[], locale: Locale): {
   primary: PreviewCategory[];
   overflow: PreviewCategory[];
+  gift?: PreviewCategory;
 } {
   const rootBySlug = new Map(categories.map((category) => [category.canonicalSlug, category]));
   const nature = rootBySlug.get("honing-natuurvoeding");
@@ -138,12 +155,12 @@ function buildPreviewNavigation(categories: NavigationCategoryDto[], locale: Loc
 
   const primary = [
     rootBySlug.get("noten"),
-    driedFruit ? withSearchSubcategories(driedFruit, driedFruitSubcategories, locale) : undefined,
+    driedFruit ? withChildrenOrSearch(driedFruit, driedFruitSubcategories, locale) : undefined,
     rootBySlug.get("muesli-granen"),
     rootBySlug.get("snacks-zoutjes"),
-    honey ? withSearchSubcategories(honey, honeySubcategories, locale) : undefined,
+    honey ? withChildrenOrSearch(honey, honeySubcategories, locale) : undefined,
     nutButter
-      ? withSearchSubcategories({ ...nutButter, name: nutButterLabel[locale] }, nutButterSubcategories, locale)
+      ? withChildrenOrSearch({ ...nutButter, name: nutButterLabel[locale] }, nutButterSubcategories, locale)
       : undefined,
   ].filter((category): category is PreviewCategory => category !== undefined);
 
@@ -154,7 +171,7 @@ function buildPreviewNavigation(categories: NavigationCategoryDto[], locale: Loc
     superfood,
   ].filter((category): category is PreviewCategory => category !== undefined);
 
-  return { primary, overflow };
+  return { primary, overflow, gift: findGiftRootCategory(categories) };
 }
 
 function CountBadge({ count }: { count: number }) {
@@ -221,10 +238,11 @@ export function CompactHeader({
   const { favorites, cart } = useStorefrontState();
   const cartCount = cart.reduce((total, item) => total + item.quantity, 0);
 
-  const { primary: primaryCategories, overflow: overflowCategories } = buildPreviewNavigation(
-    categories,
-    locale,
-  );
+  const {
+    primary: primaryCategories,
+    overflow: overflowCategories,
+    gift: giftCategory,
+  } = buildPreviewNavigation(categories, locale);
   const kiloknallersCategory = resolveKiloknallersNavCategory(categories, promotional);
   const firstCategory = primaryCategories[0];
   const firstColumns = splitColumns(firstCategory?.children ?? [], 2);
@@ -526,6 +544,18 @@ export function CompactHeader({
               </li>
             ) : null}
 
+            {giftCategory ? (
+              <li className="ml-0.5">
+                <NativeCategoryLink
+                  href={categoryPath(locale, giftCategory.slug)}
+                  onClick={closePanels}
+                  className="inline-flex min-h-10 items-center rounded-full border border-accent px-3 font-heading text-[0.8rem] font-extrabold text-accent-ink transition-colors hover:bg-accent/10"
+                >
+                  {giftCategory.name}
+                </NativeCategoryLink>
+              </li>
+            ) : null}
+
             <li className="ml-0.5">
               <NativeCategoryLink
                 href={categoryPath(locale, kiloknallersCategory.slug)}
@@ -619,6 +649,16 @@ export function CompactHeader({
             >
               {kiloknallersCategory.name}
             </NativeCategoryLink>
+
+            {giftCategory ? (
+              <NativeCategoryLink
+                href={categoryPath(locale, giftCategory.slug)}
+                onClick={closeMobile}
+                className="mb-2 flex min-h-14 items-center justify-center rounded-full border border-accent px-5 font-heading text-xl font-extrabold text-accent-ink"
+              >
+                {giftCategory.name}
+              </NativeCategoryLink>
+            ) : null}
 
             <ul className="divide-y divide-border">
               {primaryCategories.map((category) => {

@@ -3,7 +3,13 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 
+// The screen itself lives in the shared environment component: the general
+// page and every portal page render it, so the markup is asserted there.
 const source = readFileSync(
+  join(process.cwd(), "app/admin/(dashboard)/zakelijk/BusinessEnvironmentView.tsx"),
+  "utf8",
+);
+const generalPageSource = readFileSync(
   join(process.cwd(), "app/admin/(dashboard)/zakelijk/page.tsx"),
   "utf8",
 );
@@ -37,4 +43,9 @@ test("business administration renders instants in the Amsterdam timezone", () =>
   assert.match(detailSource, /formatAmsterdamDate/);
   assert.doesNotMatch(source, /\.toLocale(?:Date|Time)String\(/);
   assert.doesNotMatch(detailSource, /\.toLocale(?:Date|Time)String\(/);
+});
+
+test("the general overview is scoped to the accounts without a portal", () => {
+  assert.match(generalPageSource, /portalId: null/);
+  assert.match(generalPageSource, /<BusinessEnvironmentView/);
 });

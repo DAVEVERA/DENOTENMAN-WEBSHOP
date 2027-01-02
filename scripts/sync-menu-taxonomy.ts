@@ -1,6 +1,7 @@
 import { PrismaClient, type Locale, type Prisma } from "@prisma/client";
 import { collectCategoryAndAncestorIds } from "../lib/category-hierarchy";
 import {
+  giftRootSlugAliases,
   storefrontMenuParentSlug,
   storefrontMenuRootOrder,
 } from "../lib/storefront-menu-taxonomy";
@@ -19,6 +20,19 @@ type CategoryDefinition = {
   parentSlug: string | null;
   sortOrder: number;
   translations: Record<Locale, Translation>;
+  /**
+   * Older canonical slugs the same category may already live under. The first
+   * one that exists in the database is updated in place, so its product links
+   * and audit history survive; only when none exists is `slug` created.
+   */
+  aliasSlugs?: readonly string[];
+  /**
+   * The category exists and is kept in the menu, but which products sit in it
+   * is decided in the admin, not by `assignmentsForSku`. Such a category is
+   * left out of the managed set below, so a later run of this script never
+   * deletes a hand-made product link.
+   */
+  curated?: true;
 };
 
 const definitions: CategoryDefinition[] = [
@@ -207,6 +221,62 @@ const definitions: CategoryDefinition[] = [
     },
   },
   {
+    slug: "dadels", parentSlug: "gedroogd-fruit", sortOrder: 1, curated: true,
+    translations: {
+      nl: { name: "Dadels", slug: "dadels", description: "Medjoul- en deglet-nourdadels, met en zonder pit." },
+      en: { name: "Dates", slug: "dates", description: "Medjool and deglet nour dates, pitted or with stone." },
+      fr: { name: "Dattes", slug: "dattes", description: "Dattes medjoul et deglet nour, denoyautees ou non." },
+    },
+  },
+  {
+    slug: "rozijnen-krenten", parentSlug: "gedroogd-fruit", sortOrder: 2, curated: true,
+    translations: {
+      nl: { name: "Rozijnen & krenten", slug: "rozijnen-krenten", description: "Rozijnen, sultanas en krenten." },
+      en: { name: "Raisins & currants", slug: "raisins-currants", description: "Raisins, sultanas and currants." },
+      fr: { name: "Raisins secs & corinthe", slug: "raisins-secs-corinthe", description: "Raisins secs, sultanines et raisins de Corinthe." },
+    },
+  },
+  {
+    slug: "vijgen", parentSlug: "gedroogd-fruit", sortOrder: 3, curated: true,
+    translations: {
+      nl: { name: "Vijgen", slug: "vijgen", description: "Zachte gedroogde vijgen." },
+      en: { name: "Figs", slug: "figs", description: "Soft dried figs." },
+      fr: { name: "Figues", slug: "figues", description: "Figues sechees moelleuses." },
+    },
+  },
+  {
+    slug: "pruimen", parentSlug: "gedroogd-fruit", sortOrder: 4, curated: true,
+    translations: {
+      nl: { name: "Pruimen", slug: "pruimen", description: "Gedroogde pruimen, met en zonder pit." },
+      en: { name: "Prunes", slug: "prunes", description: "Dried prunes, pitted or with stone." },
+      fr: { name: "Pruneaux", slug: "pruneaux", description: "Pruneaux sechees, denoyautes ou non." },
+    },
+  },
+  {
+    slug: "abrikozen", parentSlug: "gedroogd-fruit", sortOrder: 5, curated: true,
+    translations: {
+      nl: { name: "Abrikozen", slug: "abrikozen", description: "Gedroogde abrikozen, gezwaveld en ongezwaveld." },
+      en: { name: "Apricots", slug: "apricots", description: "Dried apricots, sulphured and unsulphured." },
+      fr: { name: "Abricots", slug: "abricots", description: "Abricots sechees, soufres et non soufres." },
+    },
+  },
+  {
+    slug: "bessen-cranberry-s", parentSlug: "gedroogd-fruit", sortOrder: 6, curated: true,
+    translations: {
+      nl: { name: "Bessen & cranberry's", slug: "bessen-cranberry-s", description: "Cranberry's, blauwe bessen en andere gedroogde bessen." },
+      en: { name: "Berries & cranberries", slug: "berries-cranberries", description: "Cranberries, blueberries and other dried berries." },
+      fr: { name: "Baies & canneberges", slug: "baies-canneberges", description: "Canneberges, myrtilles et autres baies sechees." },
+    },
+  },
+  {
+    slug: "mango-tropisch-fruit", parentSlug: "gedroogd-fruit", sortOrder: 7, curated: true,
+    translations: {
+      nl: { name: "Mango & tropisch fruit", slug: "mango-tropisch-fruit", description: "Mango, ananas, papaja en ander tropisch gedroogd fruit." },
+      en: { name: "Mango & tropical fruit", slug: "mango-tropical-fruit", description: "Mango, pineapple, papaya and other dried tropical fruit." },
+      fr: { name: "Mangue & fruits tropicaux", slug: "mangue-fruits-tropicaux", description: "Mangue, ananas, papaye et autres fruits tropicaux sechees." },
+    },
+  },
+  {
     slug: "pitten-zaden", parentSlug: storefrontMenuParentSlug["pitten-zaden"], sortOrder: 4,
     translations: {
       nl: { name: "Pitten & zaden", slug: "pitten-zaden", description: "Pitten, zaden en mixen voor ontbijt, salade en bakrecepten." },
@@ -311,6 +381,14 @@ const definitions: CategoryDefinition[] = [
     },
   },
   {
+    slug: "borrelnootjes", parentSlug: "snacks-zoutjes", sortOrder: 4, curated: true,
+    translations: {
+      nl: { name: "Borrelnootjes", slug: "borrelnootjes", description: "Borrelnootjes met krokant jasje, van naturel tot pittig." },
+      en: { name: "Coated peanuts", slug: "coated-peanuts", description: "Crunchy coated party nuts, from plain to spicy." },
+      fr: { name: "Cacahuetes enrobees", slug: "cacahuetes-enrobees", description: "Cacahuetes enrobees croquantes, nature ou epicees." },
+    },
+  },
+  {
     slug: "crackers-zoutjes", parentSlug: "snacks-zoutjes", sortOrder: 2,
     translations: {
       nl: { name: "Crackers & zoutjes", slug: "crackers-zoutjes", description: "Krokante crackers en rijstsnacks." },
@@ -340,6 +418,15 @@ const definitions: CategoryDefinition[] = [
       nl: { name: "Noten om te bakken", slug: "noten-om-te-bakken", description: "Amandelschaafsel, amandelstiften en amandelspijs." },
       en: { name: "Baking nuts", slug: "baking-nuts", description: "Flaked almonds, almond sticks and almond paste." },
       fr: { name: "Noix pour patisserie", slug: "noix-pour-patisserie", description: "Amandes effilees, batonnets et pate d'amande." },
+    },
+  },
+  {
+    slug: "cadeaus", parentSlug: null, sortOrder: 8, curated: true,
+    aliasSlugs: giftRootSlugAliases,
+    translations: {
+      nl: { name: "Cadeaus", slug: "cadeaus", description: "Cadeaupakketten, geschenkdozen en notenpakketten om weg te geven." },
+      en: { name: "Gifts", slug: "gifts", description: "Gift hampers, gift boxes and nut parcels to give away." },
+      fr: { name: "Cadeaux", slug: "cadeaux", description: "Coffrets cadeaux, paniers garnis et assortiments de noix a offrir." },
     },
   },
   {
@@ -402,6 +489,19 @@ function assignmentsForSku(sku: string): string[] {
   throw new Error(`Geen taxonomie vastgelegd voor SKU ${sku}.`);
 }
 
+/**
+ * The canonical slug this definition writes to: an alias that already exists
+ * wins over the definition's own slug, so a gift category that predates its
+ * public page is adopted instead of duplicated.
+ */
+function resolveDefinitionSlug(
+  definition: CategoryDefinition,
+  existingSlugs: ReadonlySet<string>
+): string {
+  if (existingSlugs.has(definition.slug)) return definition.slug;
+  return definition.aliasSlugs?.find((alias) => existingSlugs.has(alias)) ?? definition.slug;
+}
+
 async function buildPlan() {
   const translationTargets = definitions.flatMap((definition) =>
     (["nl", "en", "fr"] as const).map((locale) => ({
@@ -420,17 +520,25 @@ async function buildPlan() {
       select: { locale: true, slug: true, category: { select: { slug: true } } },
     }),
   ]);
-  const knownSlugs = new Set([...categories.map((category) => category.slug), ...definitions.map((definition) => definition.slug)]);
+  const existingSlugs = new Set(categories.map((category) => category.slug));
+  const knownSlugs = new Set([...existingSlugs, ...definitions.map((definition) => definition.slug)]);
   for (const definition of definitions) {
     if (definition.parentSlug && !knownSlugs.has(definition.parentSlug)) {
       throw new Error(`Bovenliggende categorie ontbreekt: ${definition.parentSlug}.`);
     }
   }
+  /** Canonical slugs a definition may legitimately own, aliases included. */
+  const ownedSlugsByDefinition = new Map(
+    definitions.map((definition) => [
+      definition.slug,
+      new Set<string>([definition.slug, ...(definition.aliasSlugs ?? [])]),
+    ])
+  );
   for (const conflict of translationConflicts) {
     const target = translationTargets.find(
       (item) => item.locale === conflict.locale && item.slug === conflict.slug
     );
-    if (target && target.canonicalSlug !== conflict.category.slug) {
+    if (target && !ownedSlugsByDefinition.get(target.canonicalSlug)?.has(conflict.category.slug)) {
       throw new Error(
         `Vertaalde slugconflict: ${conflict.locale}/${conflict.slug} hoort al bij ${conflict.category.slug}.`
       );
@@ -445,6 +553,7 @@ async function buildPlan() {
 async function applyPlan(plan: Awaited<ReturnType<typeof buildPlan>>) {
   await prisma.$transaction(async (tx) => {
     const categoryIds = new Map(plan.categories.map((category) => [category.slug, category.id]));
+    const existingSlugs = new Set(plan.categories.map((category) => category.slug));
     for (const definition of definitions) {
       const parentId = definition.parentSlug
         ? categoryIds.get(definition.parentSlug) ?? null
@@ -452,12 +561,14 @@ async function applyPlan(plan: Awaited<ReturnType<typeof buildPlan>>) {
       if (definition.parentSlug && !parentId) {
         throw new Error(`Bovenliggende categorie ontbreekt: ${definition.parentSlug}.`);
       }
+      const canonicalSlug = resolveDefinitionSlug(definition, existingSlugs);
       const category = await tx.category.upsert({
-        where: { slug: definition.slug },
-        create: { slug: definition.slug, parentId, sortOrder: definition.sortOrder, isActive: true },
+        where: { slug: canonicalSlug },
+        create: { slug: canonicalSlug, parentId, sortOrder: definition.sortOrder, isActive: true },
         update: { parentId, sortOrder: definition.sortOrder, isActive: true },
       });
       categoryIds.set(definition.slug, category.id);
+      categoryIds.set(canonicalSlug, category.id);
       for (const locale of ["nl", "en", "fr"] as const) {
         const translation = definition.translations[locale];
         await tx.categoryTranslation.upsert({
@@ -496,14 +607,22 @@ async function applyPlan(plan: Awaited<ReturnType<typeof buildPlan>>) {
     const hierarchy = await tx.category.findMany({
       select: { id: true, parentId: true },
     });
+    // Curated categories are filled from the admin, so their product links are
+    // never part of what this script owns - see CategoryDefinition.curated.
+    const curatedCategoryIds = new Set(
+      definitions
+        .filter((definition) => definition.curated)
+        .map((definition) => categoryIds.get(definition.slug))
+        .filter((id): id is string => Boolean(id))
+    );
     const managedCategoryIds = new Set(
       [
-        ...definitions.map((definition) => definition.slug),
+        ...definitions.filter((definition) => !definition.curated).map((definition) => definition.slug),
         ...existingParents.flatMap(([slug, parentSlug]) => [slug, parentSlug]),
         ...rootOrder,
       ]
         .map((slug) => categoryIds.get(slug))
-        .filter((id): id is string => Boolean(id))
+        .filter((id): id is string => Boolean(id) && !curatedCategoryIds.has(id as string))
     );
     for (const assignment of plan.assignments) {
       const leafCategoryIds = assignment.leafSlugs.map((slug) => {
