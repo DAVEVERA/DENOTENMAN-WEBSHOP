@@ -8,6 +8,7 @@ import {
   businessEnvironmentPath,
   businessPortalPath,
   canOpenBusinessPortal,
+  fillBlanks,
   isPlaceholderBusinessEmail,
   placeholderBusinessEmail,
 } from "../lib/business-portals";
@@ -120,4 +121,50 @@ test("the import is idempotent on the register's own reference, not the member n
   assert.match(migration, /BusinessAccount_portal_external_ref_key/);
   // Member numbers are not unique in the published register, so no unique index.
   assert.doesNotMatch(migration, /BusinessAccount_portal_member_number_key/);
+});
+
+test("a repeated import fills blanks and never overwrites what an admin corrected", () => {
+  const fromRegister = {
+    memberNumber: "210309",
+    companyName: "Pannenkoe Alphen a/d Rijn",
+    phone: "0172-241204",
+    websiteUrl: "https://www.pannenkoe.nl/alphen-aan-den-rijn/",
+    billingStreet: "Burgemeester Bruins Slotsingel",
+    billingHouseNumber: "13",
+    billingPostalCode: "2403 NC",
+    billingCity: "Alphen aan den Rijn",
+    billingCountry: "NL",
+  };
+
+  // An account an admin has corrected keeps every one of those corrections.
+  const corrected = { ...fromRegister, phone: "0172-999999", billingHouseNumber: "13A" };
+  assert.deepEqual(fillBlanks(corrected, fromRegister), {});
+
+  // Empty fields are topped up; the company name is never touched either way.
+  const sparse = {
+    ...fromRegister,
+    companyName: "Eigen naam van de beheerder",
+    phone: null,
+    billingCity: "",
+    websiteUrl: null,
+  };
+  assert.deepEqual(fillBlanks(sparse, fromRegister), {
+    phone: "0172-241204",
+    websiteUrl: "https://www.pannenkoe.nl/alphen-aan-den-rijn/",
+    billingCity: "Alphen aan den Rijn",
+  });
+});
+
+test("the release applies the repository's catalogue data before the image is built", async () => {
+  const pipeline = await readFile("cloudbuild-trigger.yaml", "utf8");
+  const dataStep = pipeline.indexOf("apply-repository-data");
+  const migrateStep = pipeline.indexOf("migrate-database");
+  const buildStep = pipeline.indexOf("docker build");
+
+  assert.ok(migrateStep >= 0 && dataStep > migrateStep, "data follows the migrations");
+  assert.ok(buildStep > dataStep, "data precedes the prerendering build");
+  assert.match(pipeline, /sync-menu-taxonomy\.ts --apply/);
+  assert.match(pipeline, /import-vep-restaurants\.ts --apply/);
+  // One transaction per script, so it must not go through the pooler.
+  assert.match(pipeline, /data_database_url="\$\$\{DATABASE_URL\/-pooler\.\/\.\}"/);
 });
