@@ -1,4 +1,4 @@
-import type { AdminRole } from "@prisma/client";
+import type { AdminRole, Prisma } from "@prisma/client";
 
 /**
  * A business portal is a cordoned-off copy of the business environment in the
@@ -60,3 +60,44 @@ export function placeholderBusinessEmail(key: string): string {
 }
 
 export const VEP_PORTAL_SLUG = "pannenkoekenrestaurants";
+
+/**
+ * This import runs on every release, so it only ever FILLS IN blanks on an
+ * account that already exists. A name, phone number or address an admin
+ * corrected by hand is never overwritten by the register again.
+ */
+export type FillableAccount = {
+  memberNumber: string | null;
+  companyName: string | null;
+  phone: string | null;
+  websiteUrl: string | null;
+  billingStreet: string | null;
+  billingHouseNumber: string | null;
+  billingPostalCode: string | null;
+  billingCity: string | null;
+  billingCountry: string | null;
+};
+
+export function fillBlanks(
+  existing: FillableAccount,
+  data: Pick<Prisma.BusinessAccountUncheckedCreateInput, keyof FillableAccount>
+): Prisma.BusinessAccountUncheckedUpdateInput {
+  const patch: Record<string, string> = {};
+  const candidates: Array<[keyof FillableAccount, unknown]> = [
+    ["memberNumber", data.memberNumber],
+    ["phone", data.phone],
+    ["websiteUrl", data.websiteUrl],
+    ["billingStreet", data.billingStreet],
+    ["billingHouseNumber", data.billingHouseNumber],
+    ["billingPostalCode", data.billingPostalCode],
+    ["billingCity", data.billingCity],
+    ["billingCountry", data.billingCountry],
+  ];
+  for (const [field, value] of candidates) {
+    const current = existing[field];
+    if ((current === null || current === "") && typeof value === "string" && value.length > 0) {
+      patch[field] = value;
+    }
+  }
+  return patch;
+}

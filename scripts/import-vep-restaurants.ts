@@ -22,6 +22,7 @@ import { PrismaClient, type Prisma } from "@prisma/client";
 import { z } from "zod";
 import {
   VEP_PORTAL_SLUG,
+  fillBlanks,
   placeholderBusinessEmail,
 } from "../lib/business-portals";
 
@@ -113,20 +114,18 @@ function accountData(
   };
 }
 
-/** The fields the register owns; anything an admin edited elsewhere is kept. */
-function updatableFields(data: Prisma.BusinessAccountUncheckedCreateInput) {
-  return {
-    memberNumber: data.memberNumber,
-    companyName: data.companyName,
-    phone: data.phone,
-    websiteUrl: data.websiteUrl,
-    billingStreet: data.billingStreet,
-    billingHouseNumber: data.billingHouseNumber,
-    billingPostalCode: data.billingPostalCode,
-    billingCity: data.billingCity,
-    billingCountry: data.billingCountry,
-  };
-}
+const FILLABLE_SELECT = {
+  id: true,
+  memberNumber: true,
+  companyName: true,
+  phone: true,
+  websiteUrl: true,
+  billingStreet: true,
+  billingHouseNumber: true,
+  billingPostalCode: true,
+  billingCity: true,
+  billingCountry: true,
+} as const;
 
 async function main() {
   const raw = readFileSync(join(process.cwd(), "content", "vep-restaurants.json"), "utf8");
@@ -154,6 +153,7 @@ async function main() {
   const hasUmbrella = (existingPortal?.accounts ?? []).some((account) => account.isPortalUmbrella);
 
   const toCreate = register.restaurants.filter((restaurant) => !existingRefs.has(restaurant.ref));
+  // Existing accounts are only topped up where a field is still empty.
   const toUpdate = register.restaurants.filter((restaurant) => existingRefs.has(restaurant.ref));
 
   console.log(
@@ -165,7 +165,7 @@ async function main() {
         umbrellaAccount: hasUmbrella ? "bestaat" : "wordt aangemaakt",
         restaurantsInRegister: register.restaurants.length,
         accountsToCreate: toCreate.length,
-        accountsToUpdate: toUpdate.length,
+        accountsToFillIn: toUpdate.length,
         source: register.source,
         retrievedAt: register.retrievedAt,
       },
@@ -190,7 +190,7 @@ async function main() {
       const umbrella = register.umbrella;
       const existingUmbrella = await tx.businessAccount.findFirst({
         where: { portalId: portal.id, isPortalUmbrella: true, deletedAt: null },
-        select: { id: true },
+        select: FILLABLE_SELECT,
       });
       const umbrellaData = {
         portalId: portal.id,
@@ -211,18 +211,10 @@ async function main() {
         notes: "Overkoepelende vereniging van dit portaal.",
       };
       if (existingUmbrella) {
-        await tx.businessAccount.update({
-          where: { id: existingUmbrella.id },
-          data: {
-            companyName: umbrellaData.companyName,
-            phone: umbrellaData.phone,
-            websiteUrl: umbrellaData.websiteUrl,
-            billingStreet: umbrellaData.billingStreet,
-            billingHouseNumber: umbrellaData.billingHouseNumber,
-            billingPostalCode: umbrellaData.billingPostalCode,
-            billingCity: umbrellaData.billingCity,
-          },
-        });
+        const patch = fillBlanks(existingUmbrella, umbrellaData);
+        if (Object.keys(patch).length > 0) {
+          await tx.businessAccount.update({ where: { id: existingUmbrella.id }, data: patch });
+        }
       } else {
         await tx.businessAccount.create({ data: umbrellaData });
       }
@@ -231,13 +223,13 @@ async function main() {
         const data = accountData(restaurant, portal.id);
         const existing = await tx.businessAccount.findFirst({
           where: { portalId: portal.id, externalRef: restaurant.ref, deletedAt: null },
-          select: { id: true },
+          select: FILLABLE_SELECT,
         });
         if (existing) {
-          await tx.businessAccount.update({
-            where: { id: existing.id },
-            data: updatableFields(data),
-          });
+          const patch = fillBlanks(existing, data);
+          if (Object.keys(patch).length > 0) {
+            await tx.businessAccount.update({ where: { id: existing.id }, data: patch });
+          }
         } else {
           await tx.businessAccount.create({ data });
         }

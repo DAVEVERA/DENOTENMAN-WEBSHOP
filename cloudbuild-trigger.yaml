@@ -75,6 +75,31 @@ steps:
         run_migration
     secretEnv: ["DATABASE_URL"]
 
+  # Catalogue data that lives in the repository, applied right after the
+  # migrations and before `next build` prerenders the category pages from it.
+  # Both scripts are idempotent upserts keyed on a stable slug or reference, so
+  # re-running a release changes nothing; they use the direct (non-pooled) URL
+  # because each runs as one transaction.
+  - id: "apply-repository-data"
+    name: "docker.io/library/node:22-bookworm"
+    entrypoint: "bash"
+    args:
+      - "-c"
+      - |
+        set -euo pipefail
+        npm ci --ignore-scripts --no-audit --no-fund
+        export DATABASE_ACCESS_CONTEXT=release
+        npx prisma generate
+        source scripts/ci/cloudsql-url.sh
+        if is_cloudsql_url "$${DATABASE_URL}"; then
+          data_database_url="$$(cloudsql_tcp_url "$${DATABASE_URL}")"
+        else
+          data_database_url="$${DATABASE_URL/-pooler./.}"
+        fi
+        DATABASE_URL="$${data_database_url}" npx tsx scripts/sync-menu-taxonomy.ts --apply
+        DATABASE_URL="$${data_database_url}" npx tsx scripts/import-vep-restaurants.ts --apply
+    secretEnv: ["DATABASE_URL"]
+
   - name: "gcr.io/cloud-builders/docker"
     entrypoint: "bash"
     args:
