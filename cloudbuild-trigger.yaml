@@ -96,7 +96,7 @@ steps:
         else
           data_database_url="$${DATABASE_URL/-pooler./.}"
         fi
-        DATABASE_URL="$${data_database_url}" npx tsx scripts/sync-menu-taxonomy.ts --apply
+        DATABASE_URL="$${data_database_url}" npx tsx scripts/sync-menu-taxonomy.ts --apply --skip-unmapped
         DATABASE_URL="$${data_database_url}" npx tsx scripts/import-vep-restaurants.ts --apply
     secretEnv: ["DATABASE_URL"]
 
