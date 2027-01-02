@@ -2,6 +2,8 @@ import "server-only";
 
 import { EmailDeliveryKind, type AdminUser } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
+import { isLocale } from "@/lib/i18n";
+import { BASE_URL, orderConfirmation } from "@/lib/routes";
 import { recordAudit } from "@/lib/admin-audit";
 import { publicOrderNumber } from "@/lib/order-reference";
 import { deliverTransactionalEmail } from "@/lib/transactional-email";
@@ -72,6 +74,8 @@ export async function sendOrderCancellationEmail(input: {
     contactName: string;
     contactEmail: string;
     isTest: boolean;
+    /** Decides which translation of the mail is sent. */
+    locale: string;
   };
   refundId?: string | null;
   refundAmountCents: number | null;
@@ -84,12 +88,15 @@ export async function sendOrderCancellationEmail(input: {
 
   try {
     const { config } = await loadCancellationFlowConfig();
+    const locale = isLocale(input.order.locale) ? input.order.locale : "nl";
     const rendered = renderCancellationEmail(config, input.kind, {
       customerName: input.order.contactName,
       orderNumber: publicOrderNumber(input.order),
       refundAmountCents: input.refundAmountCents,
       reason: input.reason,
       cancelledItems: input.cancelledItems,
+      locale,
+      orderUrl: `${BASE_URL}${orderConfirmation(locale, input.order.id)}`,
     });
     if (!rendered) {
       return { status: "disabled" };

@@ -134,6 +134,10 @@ function renderEmailShell(input: {
   extraHtml?: string;
   extraText?: string[];
   footerText: string;
+  /** Which blockText keys make up the plain-text alternative, in order. The
+   * default is the heading/body/button a derived canvas always has; a
+   * hand-built canvas (the cancellation mails) names its own. */
+  textBlockKeys?: readonly string[];
 }): RenderedFlowEmail {
   const { locale, subject, previewText, canvas, blockText, actionUrl, design, logoUrl, extraHtml, extraText, footerText } = input;
   const fontStack = FONT_STACKS[design.font];
@@ -168,13 +172,13 @@ function renderEmailShell(input: {
 </body>
 </html>`;
 
-  const heading = blockText[blockTextKey("heading")] ?? "";
-  const body = blockText[blockTextKey("body")] ?? "";
+  const textKeys = input.textBlockKeys ?? ["heading", "body"];
+  const paragraphs = textKeys
+    .map((key) => blockText[blockTextKey(key)] ?? "")
+    .filter((value) => value.trim().length > 0);
   const buttonLabel = blockText[blockTextKey("button")] ?? "";
   const text = [
-    heading,
-    "",
-    body,
+    ...paragraphs.flatMap((paragraph, index) => (index === 0 ? [paragraph] : ["", paragraph])),
     ...(extraText && extraText.length > 0 ? ["", ...extraText] : []),
     // A button with no label would print as a bare ": https://…".
     ...(buttonLabel.trim() ? ["", `${buttonLabel}: ${actionUrl}`] : []),
@@ -299,6 +303,12 @@ export function renderGenericFlowEmail(input: {
   logoUrl?: string | null;
   tokens: Record<string, string>;
   actionUrl: string;
+  /** Mail-specific markup under the canvas (an order box, a refund line). */
+  extraHtml?: string;
+  extraText?: string[];
+  /** Overrides the generic footer sentence; the design's own footer wins. */
+  footerText?: string;
+  textBlockKeys?: readonly string[];
 }): RenderedFlowEmail {
   const { locale, content, canvas, blockText, design = defaultAftersalesDesign, logoUrl = null, tokens, actionUrl } = input;
   const subject = replaceTokens(content.subject, tokens);
@@ -317,6 +327,10 @@ export function renderGenericFlowEmail(input: {
     actionUrl,
     design,
     logoUrl,
-    footerText: GENERIC_FOOTER[locale] ?? GENERIC_FOOTER.nl,
+    extraHtml: input.extraHtml,
+    extraText: input.extraText,
+    textBlockKeys: input.textBlockKeys,
+    footerText:
+      design.footerText.trim() || input.footerText?.trim() || GENERIC_FOOTER[locale] || GENERIC_FOOTER.nl,
   });
 }

@@ -1,4 +1,5 @@
 import type { CategoryType } from "@prisma/client";
+import { giftRootSlugAliases } from "@/lib/storefront-menu-taxonomy";
 
 export type NavigationCategorySourceDto = {
   id: string;
@@ -118,6 +119,19 @@ export function buildCategoryNavigation(
     categories: roots.filter((category) => category.id !== promotional?.id),
     promotional,
   };
+}
+
+/**
+ * The gift main category, whichever of its historical slugs the catalogue
+ * holds. It is a year-round menu entry, so the header asks for it by role
+ * rather than hard-coding one slug.
+ */
+export function findGiftRootCategory<T extends Pick<NavigationCategoryDto, "canonicalSlug">>(
+  categories: T[]
+): T | undefined {
+  return categories.find((category) =>
+    (giftRootSlugAliases as readonly string[]).includes(category.canonicalSlug)
+  );
 }
 
 /** Depth-first search for a category anywhere in a navigation tree by its canonical slug. */

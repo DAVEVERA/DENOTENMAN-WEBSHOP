@@ -2,15 +2,32 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
+import { ArrowDown, ArrowUp, Plus, Trash2 } from "lucide-react";
 import { cn } from "@/lib/cn";
+import type { Locale } from "@/lib/i18n";
+import { CATEGORY_FAQ_MAX_ITEMS } from "@/lib/category-content";
+import { FaqRichTextEditor } from "@/components/admin-panel/FaqRichTextEditor";
+import { RichTextEditor } from "@/components/admin-panel/RichTextEditor";
+
+export type CategoryLocaleContent = {
+  name: string;
+  description: string;
+  bodyHtml: string;
+};
+
+export type CategoryFaqDraft = {
+  id: string;
+  isActive: boolean;
+  translations: Record<Locale, { question: string; answerHtml: string }>;
+};
 
 type CategoryFormData = {
   id: string;
-  name: string;
-  description: string;
   sortOrder: number;
   isActive: boolean;
   parentId: string | null;
+  locales: Record<Locale, CategoryLocaleContent>;
+  faqs: CategoryFaqDraft[];
 };
 
 type ParentOption = {
@@ -22,6 +39,22 @@ type SaveState = "idle" | "saving" | "saved" | "error";
 
 const NO_PARENT_VALUE = "__none__";
 
+const localeLabels: Record<Locale, string> = {
+  nl: "Nederlands",
+  en: "Engels",
+  fr: "Frans",
+};
+
+const localeOrder: Locale[] = ["nl", "en", "fr"];
+
+function emptyFaqTranslations(): CategoryFaqDraft["translations"] {
+  return {
+    nl: { question: "", answerHtml: "" },
+    en: { question: "", answerHtml: "" },
+    fr: { question: "", answerHtml: "" },
+  };
+}
+
 export function CategoryEditForm({
   category,
   parentOptions,
@@ -31,8 +64,9 @@ export function CategoryEditForm({
 }) {
   const router = useRouter();
 
-  const [name, setName] = useState(category.name);
-  const [description, setDescription] = useState(category.description);
+  const [locale, setLocale] = useState<Locale>("nl");
+  const [locales, setLocales] = useState(category.locales);
+  const [faqs, setFaqs] = useState<CategoryFaqDraft[]>(category.faqs);
   const [sortOrder, setSortOrder] = useState(String(category.sortOrder));
   const [isActive, setIsActive] = useState(category.isActive);
   const [parentId, setParentId] = useState(category.parentId ?? NO_PARENT_VALUE);
@@ -40,13 +74,60 @@ export function CategoryEditForm({
   const [state, setState] = useState<SaveState>("idle");
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
+  const current = locales[locale];
+
+  function resetFeedback() {
+    setState("idle");
+    setErrorMessage(null);
+  }
+
+  function updateLocale(patch: Partial<CategoryLocaleContent>) {
+    setLocales((previous) => ({ ...previous, [locale]: { ...previous[locale], ...patch } }));
+    resetFeedback();
+  }
+
+  function updateFaq(id: string, updater: (faq: CategoryFaqDraft) => CategoryFaqDraft) {
+    setFaqs((previous) => previous.map((faq) => (faq.id === id ? updater(faq) : faq)));
+    resetFeedback();
+  }
+
+  function addFaq() {
+    if (faqs.length >= CATEGORY_FAQ_MAX_ITEMS) return;
+    setFaqs((previous) => [
+      ...previous,
+      {
+        id: `new-${Date.now()}-${previous.length}`,
+        isActive: true,
+        translations: emptyFaqTranslations(),
+      },
+    ]);
+    resetFeedback();
+  }
+
+  function removeFaq(id: string) {
+    setFaqs((previous) => previous.filter((faq) => faq.id !== id));
+    resetFeedback();
+  }
+
+  function moveFaq(id: string, delta: number) {
+    setFaqs((previous) => {
+      const index = previous.findIndex((faq) => faq.id === id);
+      const target = index + delta;
+      if (index < 0 || target < 0 || target >= previous.length) return previous;
+      const next = [...previous];
+      const [moved] = next.splice(index, 1);
+      next.splice(target, 0, moved);
+      return next;
+    });
+    resetFeedback();
+  }
+
   async function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
 
-    const trimmedName = name.trim();
-    if (trimmedName.length === 0) {
+    if (locales.nl.name.trim().length === 0) {
       setState("error");
-      setErrorMessage("Naam mag niet leeg zijn.");
+      setErrorMessage("De Nederlandse naam mag niet leeg zijn.");
       return;
     }
 
@@ -65,18 +146,37 @@ export function CategoryEditForm({
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          name: trimmedName,
-          description: description.trim().length > 0 ? description.trim() : null,
           sortOrder: parsedSortOrder,
           isActive,
           parentId: parentId === NO_PARENT_VALUE ? null : parentId,
+          translations: localeOrder
+            // A language nobody filled in is left untouched rather than stored
+            // as an empty page.
+            .filter((item) => locales[item].name.trim().length > 0)
+            .map((item) => ({
+              locale: item,
+              name: locales[item].name.trim(),
+              description: locales[item].description.trim(),
+              bodyHtml: locales[item].bodyHtml.trim(),
+            })),
+          faqs: faqs.map((faq) => ({
+            id: faq.id,
+            isActive: faq.isActive,
+            translations: localeOrder.map((item) => ({
+              locale: item,
+              question: faq.translations[item].question.trim(),
+              answerHtml: faq.translations[item].answerHtml.trim(),
+            })),
+          })),
         }),
       });
 
       if (!response.ok) {
-        const data = (await response.json().catch(() => null)) as { error?: string } | null;
+        const data = (await response.json().catch(() => null)) as
+          | { error?: string; issues?: string[] }
+          | null;
         setState("error");
-        setErrorMessage(errorMessageFor(data?.error));
+        setErrorMessage(data?.issues?.[0] ?? errorMessageFor(data?.error));
         return;
       }
 
@@ -101,42 +201,207 @@ export function CategoryEditForm({
   }
 
   return (
-    <form
-      onSubmit={handleSubmit}
-      className="rounded-panel border border-border bg-surface p-6 shadow-card"
-    >
-      <div className="grid grid-cols-1 gap-5">
-        <div>
-          <label htmlFor="category-name" className="font-heading text-body-sm font-semibold text-text">
-            Naam
-          </label>
-          <input
-            id="category-name"
-            type="text"
-            value={name}
-            onChange={(event) => setName(event.target.value)}
-            required
-            className="mt-1 w-full rounded-button border border-border bg-background px-3 py-2 text-body-sm text-text focus:outline-none focus:ring-2 focus:ring-accent"
-          />
+    <form onSubmit={handleSubmit} className="space-y-6">
+      <section className="rounded-panel border border-border bg-surface p-6 shadow-card">
+        <div className="flex flex-wrap gap-2" role="tablist" aria-label="Taal van de categoriepagina">
+          {localeOrder.map((item) => (
+            <button
+              key={item}
+              type="button"
+              role="tab"
+              aria-selected={locale === item}
+              onClick={() => setLocale(item)}
+              className={cn(
+                "min-h-11 rounded-button px-4 font-heading text-body-sm font-semibold",
+                locale === item
+                  ? "bg-contrast text-white"
+                  : "border border-border bg-background text-text"
+              )}
+            >
+              {localeLabels[item]}
+            </button>
+          ))}
         </div>
 
-        <div>
-          <label
-            htmlFor="category-description"
-            className="font-heading text-body-sm font-semibold text-text"
+        <div className="mt-5 grid grid-cols-1 gap-5">
+          <div>
+            <label htmlFor="category-name" className="font-heading text-body-sm font-semibold text-text">
+              Naam
+            </label>
+            <input
+              id="category-name"
+              type="text"
+              value={current.name}
+              onChange={(event) => updateLocale({ name: event.target.value })}
+              className="mt-1 w-full rounded-button border border-border bg-background px-3 py-2 text-body-sm text-text focus:outline-none focus:ring-2 focus:ring-accent"
+            />
+          </div>
+
+          <div>
+            <label
+              htmlFor="category-description"
+              className="font-heading text-body-sm font-semibold text-text"
+            >
+              Introtekst
+            </label>
+            <textarea
+              id="category-description"
+              value={current.description}
+              onChange={(event) => updateLocale({ description: event.target.value })}
+              rows={4}
+              className="mt-1 w-full rounded-button border border-border bg-background px-3 py-2 text-body-sm text-text focus:outline-none focus:ring-2 focus:ring-accent"
+            />
+            <p className="mt-1 text-body-sm text-muted">
+              Staat bovenaan de categoriepagina, onder de titel, en wordt ook als
+              meta-omschrijving gebruikt.
+            </p>
+          </div>
+
+          <div>
+            <span className="font-heading text-body-sm font-semibold text-text">
+              Tekst onder de producten
+            </span>
+            <RichTextEditor
+              id={`category-body-${locale}`}
+              value={current.bodyHtml}
+              onChange={(value) => updateLocale({ bodyHtml: value })}
+              ariaLabel="Categorietekst"
+            />
+            <p className="mt-1 text-body-sm text-muted">
+              Het verhaal onder het productoverzicht. Leeg laten betekent geen tekst in deze taal.
+            </p>
+          </div>
+        </div>
+      </section>
+
+      <section className="rounded-panel border border-border bg-surface p-6 shadow-card">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 className="text-heading-md text-text">Veelgestelde vragen</h2>
+            <p className="mt-1 text-body-sm text-muted">
+              {faqs.length} {faqs.length === 1 ? "vraag" : "vragen"} — getoond onderaan de
+              categoriepagina, in deze volgorde.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={addFaq}
+            disabled={faqs.length >= CATEGORY_FAQ_MAX_ITEMS}
+            className="inline-flex min-h-11 items-center gap-1.5 rounded-button border border-border bg-background px-4 font-heading text-body-sm font-semibold text-text disabled:cursor-not-allowed disabled:opacity-60"
           >
-            Beschrijving
-          </label>
-          <textarea
-            id="category-description"
-            value={description}
-            onChange={(event) => setDescription(event.target.value)}
-            rows={4}
-            className="mt-1 w-full rounded-button border border-border bg-background px-3 py-2 text-body-sm text-text focus:outline-none focus:ring-2 focus:ring-accent"
-          />
+            <Plus size={16} aria-hidden="true" />
+            Vraag toevoegen
+          </button>
         </div>
 
-        <div className="grid grid-cols-1 gap-5 sm:grid-cols-2">
+        {faqs.length === 0 ? (
+          <p className="mt-4 text-body-sm text-muted">Nog geen vragen voor deze categorie.</p>
+        ) : (
+          <ul className="mt-4 space-y-4">
+            {faqs.map((faq, index) => (
+              <li key={faq.id} className="rounded-panel border border-border bg-background p-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="font-heading text-body-sm font-semibold text-text">
+                    Vraag {index + 1}
+                  </span>
+                  <div className="flex items-center gap-2">
+                    <label className="flex min-h-9 items-center gap-2 text-body-sm text-text">
+                      <input
+                        type="checkbox"
+                        checked={faq.isActive}
+                        onChange={(event) =>
+                          updateFaq(faq.id, (item) => ({ ...item, isActive: event.target.checked }))
+                        }
+                        className="h-4 w-4 accent-amber-500"
+                      />
+                      Zichtbaar
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() => moveFaq(faq.id, -1)}
+                      disabled={index === 0}
+                      aria-label={`Vraag ${index + 1} omhoog`}
+                      className="inline-grid size-9 place-items-center rounded-button border border-border bg-surface disabled:opacity-30"
+                    >
+                      <ArrowUp size={16} aria-hidden="true" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => moveFaq(faq.id, 1)}
+                      disabled={index === faqs.length - 1}
+                      aria-label={`Vraag ${index + 1} omlaag`}
+                      className="inline-grid size-9 place-items-center rounded-button border border-border bg-surface disabled:opacity-30"
+                    >
+                      <ArrowDown size={16} aria-hidden="true" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => removeFaq(faq.id)}
+                      aria-label={`Vraag ${index + 1} verwijderen`}
+                      className="inline-grid size-9 place-items-center rounded-button border border-border bg-surface text-red-700"
+                    >
+                      <Trash2 size={16} aria-hidden="true" />
+                    </button>
+                  </div>
+                </div>
+
+                <div className="mt-3">
+                  <label
+                    htmlFor={`faq-question-${faq.id}`}
+                    className="font-heading text-body-sm font-semibold text-text"
+                  >
+                    Vraag ({localeLabels[locale]})
+                  </label>
+                  <input
+                    id={`faq-question-${faq.id}`}
+                    type="text"
+                    maxLength={240}
+                    value={faq.translations[locale].question}
+                    onChange={(event) =>
+                      updateFaq(faq.id, (item) => ({
+                        ...item,
+                        translations: {
+                          ...item.translations,
+                          [locale]: { ...item.translations[locale], question: event.target.value },
+                        },
+                      }))
+                    }
+                    className="mt-1 w-full rounded-button border border-border bg-surface px-3 py-2 text-body-sm text-text focus:outline-none focus:ring-2 focus:ring-accent"
+                  />
+                </div>
+
+                <div className="mt-3">
+                  <span className="font-heading text-body-sm font-semibold text-text">
+                    Antwoord ({localeLabels[locale]})
+                  </span>
+                  <FaqRichTextEditor
+                    id={`faq-answer-${faq.id}-${locale}`}
+                    value={faq.translations[locale].answerHtml}
+                    onChange={(value) =>
+                      updateFaq(faq.id, (item) => ({
+                        ...item,
+                        translations: {
+                          ...item.translations,
+                          [locale]: { ...item.translations[locale], answerHtml: value },
+                        },
+                      }))
+                    }
+                    label="Antwoord"
+                  />
+                  <p className="mt-1 text-body-sm text-muted">
+                    Vraag en antwoord horen samen: vul ze allebei in, anders slaan we deze taal
+                    niet op.
+                  </p>
+                </div>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+
+      <section className="rounded-panel border border-border bg-surface p-6 shadow-card">
+        <h2 className="text-heading-md text-text">Instellingen</h2>
+        <div className="mt-4 grid grid-cols-1 gap-5 sm:grid-cols-2">
           <div>
             <label
               htmlFor="category-sort-order"
@@ -149,7 +414,10 @@ export function CategoryEditForm({
               type="number"
               step={1}
               value={sortOrder}
-              onChange={(event) => setSortOrder(event.target.value)}
+              onChange={(event) => {
+                setSortOrder(event.target.value);
+                resetFeedback();
+              }}
               required
               className="mt-1 w-full rounded-button border border-border bg-background px-3 py-2 text-body-sm text-text focus:outline-none focus:ring-2 focus:ring-accent"
             />
@@ -165,7 +433,10 @@ export function CategoryEditForm({
             <select
               id="category-parent"
               value={parentId}
-              onChange={(event) => setParentId(event.target.value)}
+              onChange={(event) => {
+                setParentId(event.target.value);
+                resetFeedback();
+              }}
               className="mt-1 w-full rounded-button border border-border bg-background px-3 py-2 text-body-sm text-text focus:outline-none focus:ring-2 focus:ring-accent"
             >
               <option value={NO_PARENT_VALUE}>Geen (top-niveau)</option>
@@ -178,13 +449,16 @@ export function CategoryEditForm({
           </div>
         </div>
 
-        <div>
+        <div className="mt-5">
           <span className="font-heading text-body-sm font-semibold text-text">Status</span>
           <button
             type="button"
             role="switch"
             aria-checked={isActive}
-            onClick={() => setIsActive((current) => !current)}
+            onClick={() => {
+              setIsActive((currentValue) => !currentValue);
+              resetFeedback();
+            }}
             className={cn(
               "mt-2 flex items-center gap-3 rounded-button border px-3 py-2 text-body-sm font-semibold transition-colors duration-hover-fast",
               isActive
@@ -208,9 +482,9 @@ export function CategoryEditForm({
             {isActive ? "Actief (zichtbaar op de site)" : "Inactief (verborgen op de site)"}
           </button>
         </div>
-      </div>
+      </section>
 
-      <div className="mt-6 flex items-center gap-4">
+      <div className="flex items-center gap-4">
         <button
           type="submit"
           disabled={state === "saving"}
@@ -236,6 +510,8 @@ function errorMessageFor(code: string | undefined): string {
       return "Naam mag niet leeg zijn.";
     case "INVALID_DESCRIPTION":
       return "Beschrijving is ongeldig.";
+    case "INVALID_CONTENT":
+      return "Controleer de teksten en de veelgestelde vragen.";
     case "INVALID_SORT_ORDER":
       return "Sortering moet een geheel getal zijn.";
     case "INVALID_IS_ACTIVE":

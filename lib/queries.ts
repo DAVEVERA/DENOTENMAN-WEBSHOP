@@ -18,6 +18,11 @@ import {
 } from "@/lib/kiloknallers";
 import { hiddenNavCategorySlugs } from "@/lib/navVisibility";
 import {
+  plainTextFromCategoryHtml,
+  sanitizeCategoryHtml,
+  type StorefrontCategoryFaq,
+} from "@/lib/category-content";
+import {
   getStorefrontProductFaqs,
   type StorefrontProductFaqs,
 } from "@/lib/product-faq";
@@ -197,6 +202,12 @@ export type CategoryDto = {
   updatedAt: Date;
 };
 
+export type CategoryContentDto = {
+  /** Editorial text below the product grid, already sanitized. */
+  bodyHtml: string | null;
+  faqs: StorefrontCategoryFaq[];
+};
+
 export type MainCategoryDto = {
   id: string;
   slug: string;
@@ -205,7 +216,7 @@ export type MainCategoryDto = {
   type: CategoryType;
 };
 
-export type CategoryWithProductsDto = CategoryDto & {
+export type CategoryWithProductsDto = CategoryDto & CategoryContentDto & {
   products: ProductSummaryDto[];
   children: CategoryDto[];
   slugsByLocale: Partial<Record<Locale, string>>;
@@ -770,6 +781,11 @@ const getCachedCategory = withCatalogCache(
             include: { translations: true },
             orderBy: [{ sortOrder: "asc" }, { slug: "asc" }],
           },
+          faqs: {
+            where: { isActive: true },
+            include: { translations: true },
+            orderBy: [{ sortOrder: "asc" }, { createdAt: "asc" }],
+          },
         },
       },
     },
@@ -841,8 +857,27 @@ const getCachedCategory = withCatalogCache(
 
   const products = await withProductPromotions(sortedCategoryProducts, locale);
 
+  // Exact locale only, no Dutch fallback: an untranslated body would put
+  // Dutch prose on the French page, where no text at all reads better.
+  const localeTranslation = category.translations.find((entry) => entry.locale === locale);
+  const bodyHtml = localeTranslation?.bodyHtml?.trim()
+    ? sanitizeCategoryHtml(localeTranslation.bodyHtml)
+    : null;
+  // A question is only shown in a language it was actually written in; the
+  // fallback locale would otherwise put Dutch answers on the French page.
+  const faqs: StorefrontCategoryFaq[] = category.faqs.flatMap((faq) => {
+    const faqTranslation = faq.translations.find((entry) => entry.locale === locale);
+    if (!faqTranslation) return [];
+    const answerHtml = sanitizeCategoryHtml(faqTranslation.answerHtml);
+    const answerText = plainTextFromCategoryHtml(answerHtml);
+    if (!faqTranslation.question.trim() || !answerText) return [];
+    return [{ id: faq.id, question: faqTranslation.question.trim(), answerHtml, answerText }];
+  });
+
   return {
     ...dto,
+    bodyHtml: bodyHtml && bodyHtml.length > 0 ? bodyHtml : null,
+    faqs,
     products,
     children: category.children
       .map((child) => toCategoryDto(child, locale))
@@ -850,7 +885,7 @@ const getCachedCategory = withCatalogCache(
     slugsByLocale: toSlugsByLocale(category.translations),
   };
   },
-  ["catalog-category-v1"],
+  ["catalog-category-v2"],
   [CATALOG_CACHE_TAG, CATALOG_CATEGORIES_TAG, CATALOG_PRODUCTS_TAG]
 );
 

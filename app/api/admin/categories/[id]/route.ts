@@ -10,6 +10,13 @@ import {
 } from "@/lib/indexnow";
 import { BASE_URL } from "@/lib/routes";
 import { validateCategoryParent } from "@/lib/category-hierarchy";
+import { slugify } from "@/lib/slugify";
+import {
+  categoryContentInputSchema,
+  normalizeCategoryFaqTranslations,
+  sanitizeCategoryHtml,
+  type CategoryContentInput,
+} from "@/lib/category-content";
 
 type PatchBody = Partial<{
   name: unknown;
@@ -17,6 +24,8 @@ type PatchBody = Partial<{
   sortOrder: unknown;
   isActive: unknown;
   parentId: unknown;
+  translations: unknown;
+  faqs: unknown;
 }>;
 
 export async function PATCH(
@@ -101,10 +110,28 @@ export async function PATCH(
     categoryData.parentId = value;
   }
 
+  // The editor sends the whole content payload (every locale plus the FAQ set);
+  // the older single-field shape above stays supported so any existing caller
+  // keeps working.
+  let content: CategoryContentInput | null = null;
+  if ("translations" in body || "faqs" in body) {
+    const parsed = categoryContentInputSchema.safeParse({
+      translations: body.translations ?? [],
+      faqs: body.faqs ?? [],
+    });
+    if (!parsed.success) {
+      return NextResponse.json(
+        { error: "INVALID_CONTENT", issues: parsed.error.issues.map((issue) => issue.message) },
+        { status: 400 }
+      );
+    }
+    content = parsed.data;
+  }
+
   const hasCategoryUpdate = Object.keys(categoryData).length > 0;
   const hasTranslationUpdate = Object.keys(translationData).length > 0;
 
-  if (!hasCategoryUpdate && !hasTranslationUpdate) {
+  if (!hasCategoryUpdate && !hasTranslationUpdate && !content) {
     return NextResponse.json({ error: "NO_CHANGES" }, { status: 400 });
   }
 
@@ -120,6 +147,68 @@ export async function PATCH(
       await tx.categoryTranslation.updateMany({
         where: { categoryId: id, locale: "nl" },
         data: translationData,
+      });
+    }
+
+    if (content) {
+      for (const translation of content.translations) {
+        const description = translation.description.trim();
+        const bodyHtml = sanitizeCategoryHtml(translation.bodyHtml);
+        await tx.categoryTranslation.upsert({
+          where: { categoryId_locale: { categoryId: id, locale: translation.locale } },
+          create: {
+            categoryId: id,
+            locale: translation.locale,
+            name: translation.name,
+            // Only a translation that does not exist yet needs a slug made up;
+            // an existing one keeps the slug its public URL is built on.
+            slug: slugify(translation.name) || `${existing.slug}-${translation.locale}`,
+            description: description.length > 0 ? description : null,
+            bodyHtml: bodyHtml.length > 0 ? bodyHtml : null,
+          },
+          update: {
+            name: translation.name,
+            description: description.length > 0 ? description : null,
+            bodyHtml: bodyHtml.length > 0 ? bodyHtml : null,
+          },
+        });
+      }
+
+      const keptFaqIds: string[] = [];
+      for (const [index, faq] of content.faqs.entries()) {
+        const translations = normalizeCategoryFaqTranslations(faq.translations);
+        // A question with no usable language at all is a blank row in the
+        // editor, not something to store.
+        if (translations.length === 0) continue;
+        const existingFaq = await tx.categoryFaq.findFirst({
+          where: { id: faq.id, categoryId: id },
+          select: { id: true },
+        });
+        const saved = existingFaq
+          ? await tx.categoryFaq.update({
+              where: { id: existingFaq.id },
+              data: { sortOrder: index, isActive: faq.isActive },
+            })
+          : await tx.categoryFaq.create({
+              data: { categoryId: id, sortOrder: index, isActive: faq.isActive },
+            });
+        keptFaqIds.push(saved.id);
+        await tx.categoryFaqTranslation.deleteMany({
+          where: {
+            faqId: saved.id,
+            locale: { notIn: translations.map((translation) => translation.locale) },
+          },
+        });
+        for (const translation of translations) {
+          await tx.categoryFaqTranslation.upsert({
+            where: { faqId_locale: { faqId: saved.id, locale: translation.locale } },
+            create: { faqId: saved.id, ...translation },
+            update: { question: translation.question, answerHtml: translation.answerHtml },
+          });
+        }
+      }
+      await tx.categoryFaq.deleteMany({
+        where: { categoryId: id, id: { notIn: keptFaqIds } },
       });
     }
 

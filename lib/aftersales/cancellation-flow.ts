@@ -1,59 +1,259 @@
 import { z } from "zod";
 import { formatPrice } from "@/lib/format";
+import { locales, type Locale } from "@/lib/i18n";
+import {
+  aftersalesCanvasSchema,
+  aftersalesDesignSchema,
+  blockTextKey,
+  defaultAftersalesDesign,
+  type AftersalesCanvas,
+  type AftersalesDesign,
+} from "@/lib/aftersales/schema";
+import { renderGenericFlowEmail } from "@/lib/aftersales/template";
 
 export const CANCELLATION_FLOW_SETTING_KEY = "aftersales.cancellation_flow.v1";
+
+/**
+ * The cancellation mails are configured like the order mails: a block canvas,
+ * a logo in the header and text per language. The older, Dutch-only shape
+ * ({ subject, heading, intro, body, footer }) is still read and migrated on
+ * the fly, so a flow saved before this editor keeps sending the same mail.
+ */
+
+/** Personalisation fields of the cancellation mails. */
+export const CANCELLATION_TOKENS = [
+  "customerName",
+  "orderNumber",
+  "refundAmount",
+  "reason",
+  "reasonLine",
+  "cancelledItems",
+] as const;
+
+const cancellationLocaleContentSchema = z
+  .object({
+    subject: z.string().trim().min(1, "Onderwerp is verplicht").max(200),
+    previewText: z.string().trim().max(255).default(""),
+    heading: z.string().trim().min(1, "Koptekst is verplicht").max(200),
+    body: z.string().trim().min(1, "Berichttekst is verplicht").max(4000),
+    blockText: z.record(z.string().min(1).max(80), z.string().max(4000)).default({}),
+  })
+  .strict();
 
 export const cancellationStepSchema = z
   .object({
     enabled: z.boolean(),
-    subject: z.string().trim().min(1, "Onderwerp is verplicht").max(200),
-    heading: z.string().trim().min(1, "Koptekst is verplicht").max(200),
-    intro: z.string().trim().min(1, "Introductie is verplicht").max(1000),
-    body: z.string().trim().min(1, "Berichttekst is verplicht").max(4000),
-    footer: z.string().trim().max(1000).default(""),
+    locales: z.object(
+      Object.fromEntries(locales.map((locale) => [locale, cancellationLocaleContentSchema])) as Record<
+        Locale,
+        typeof cancellationLocaleContentSchema
+      >
+    ).strict(),
+    design: aftersalesDesignSchema,
+    canvas: aftersalesCanvasSchema,
   })
   .strict();
 
 export const cancellationFlowConfigSchema = z
   .object({
     isActive: z.boolean(),
+    logoUrl: z.string().trim().url().nullable().default(null),
     fullCancellation: cancellationStepSchema,
     partialCancellation: cancellationStepSchema,
   })
   .strict();
 
+export type CancellationLocaleContent = z.infer<typeof cancellationLocaleContentSchema>;
 export type CancellationStepConfig = z.infer<typeof cancellationStepSchema>;
 export type CancellationFlowConfig = z.infer<typeof cancellationFlowConfigSchema>;
 export type CancellationKind = "full" | "partial";
 
-export const DEFAULT_CANCELLATION_FLOW: CancellationFlowConfig = {
-  isActive: true,
-  fullCancellation: {
-    enabled: true,
+/** The three text blocks every cancellation mail starts with. Their ids are
+ * also the blockText keys, and the order here is the plain-text order. */
+export const CANCELLATION_TEXT_BLOCK_KEYS = ["heading", "intro", "body"] as const;
+
+function defaultCancellationCanvas(): AftersalesCanvas {
+  return {
+    rows: [
+      {
+        id: "cancel-row",
+        backgroundColor: "#ffffff",
+        padding: 0,
+        columns: [
+          {
+            id: "cancel-main",
+            widthFraction: 1,
+            backgroundColor: "#ffffff",
+            padding: 0,
+            blocks: [
+              { id: "heading", type: "text", font: "DOSIS", size: "GROOT", color: "#141414", align: "left", bold: true, italic: false },
+              { id: "intro", type: "text", font: "MONTSERRAT", size: "STANDAARD", color: "#4f4a42", align: "left", bold: false, italic: false },
+              { id: "body", type: "text", font: "MONTSERRAT", size: "STANDAARD", color: "#4f4a42", align: "left", bold: false, italic: false },
+            ],
+          },
+        ],
+      },
+    ],
+  };
+}
+
+function cancellationDesign(footerText: string): AftersalesDesign {
+  return { ...defaultAftersalesDesign, font: "MONTSERRAT", footerText };
+}
+
+type PlainStepText = {
+  subject: string;
+  heading: string;
+  intro: string;
+  body: string;
+};
+
+const FULL_TEXT: Record<Locale, PlainStepText> = {
+  nl: {
     subject: "Bestelling {{orderNumber}} is geannuleerd — De Notenman",
     heading: "Je bestelling is geannuleerd",
     intro: "Beste {{customerName}}, we bevestigen dat bestelling {{orderNumber}} is geannuleerd.",
     body: "Als je al hebt betaald, storten we het bedrag van {{refundAmount}} binnen enkele werkdagen terug via dezelfde betaalmethode.{{reasonLine}}",
-    footer: "Vragen over je bestelling? Beantwoord deze e-mail, dan helpen we je direct.",
   },
-  partialCancellation: {
-    enabled: true,
+  en: {
+    subject: "Order {{orderNumber}} has been cancelled — De Notenman",
+    heading: "Your order has been cancelled",
+    intro: "Dear {{customerName}}, we confirm that order {{orderNumber}} has been cancelled.",
+    body: "If you already paid, we will refund {{refundAmount}} within a few working days using the same payment method.{{reasonLine}}",
+  },
+  fr: {
+    subject: "La commande {{orderNumber}} a été annulée — De Notenman",
+    heading: "Votre commande a été annulée",
+    intro: "Cher {{customerName}}, nous confirmons que la commande {{orderNumber}} a été annulée.",
+    body: "Si vous avez déjà payé, nous vous rembourserons {{refundAmount}} sous quelques jours ouvrés, via le même moyen de paiement.{{reasonLine}}",
+  },
+};
+
+const PARTIAL_TEXT: Record<Locale, PlainStepText> = {
+  nl: {
     subject: "Deel van bestelling {{orderNumber}} geannuleerd — De Notenman",
     heading: "Een deel van je bestelling is geannuleerd",
     intro: "Beste {{customerName}}, een deel van bestelling {{orderNumber}} is geannuleerd.",
     body: "Het bedrag van {{refundAmount}} wordt automatisch teruggestort via dezelfde betaalmethode. De overige artikelen van je bestelling blijven gewoon staan.{{reasonLine}}",
-    footer: "Vragen over je bestelling? Beantwoord deze e-mail, dan helpen we je direct.",
+  },
+  en: {
+    subject: "Part of order {{orderNumber}} has been cancelled — De Notenman",
+    heading: "Part of your order has been cancelled",
+    intro: "Dear {{customerName}}, part of order {{orderNumber}} has been cancelled.",
+    body: "{{refundAmount}} will be refunded automatically using the same payment method. The remaining items of your order are unchanged.{{reasonLine}}",
+  },
+  fr: {
+    subject: "Une partie de la commande {{orderNumber}} a été annulée — De Notenman",
+    heading: "Une partie de votre commande a été annulée",
+    intro: "Cher {{customerName}}, une partie de la commande {{orderNumber}} a été annulée.",
+    body: "Le montant de {{refundAmount}} sera remboursé automatiquement via le même moyen de paiement. Les autres articles de votre commande restent inchangés.{{reasonLine}}",
   },
 };
 
+const DEFAULT_FOOTER: Record<Locale, string> = {
+  nl: "Vragen over je bestelling? Beantwoord deze e-mail, dan helpen we je direct.",
+  en: "Questions about your order? Reply to this email and we'll help you straight away.",
+  fr: "Des questions sur votre commande ? Répondez à cet e-mail, nous vous aiderons aussitôt.",
+};
+
+function stepFromPlainText(
+  text: Record<Locale, PlainStepText>,
+  footerText: string
+): CancellationStepConfig {
+  return {
+    enabled: true,
+    locales: Object.fromEntries(
+      locales.map((locale) => [
+        locale,
+        {
+          subject: text[locale].subject,
+          previewText: text[locale].intro,
+          heading: text[locale].heading,
+          body: text[locale].body,
+          blockText: {
+            [blockTextKey("heading")]: text[locale].heading,
+            [blockTextKey("intro")]: text[locale].intro,
+            [blockTextKey("body")]: text[locale].body,
+          },
+        },
+      ])
+    ) as CancellationStepConfig["locales"],
+    design: cancellationDesign(footerText),
+    canvas: defaultCancellationCanvas(),
+  };
+}
+
+export const DEFAULT_CANCELLATION_FLOW: CancellationFlowConfig = {
+  isActive: true,
+  logoUrl: null,
+  fullCancellation: stepFromPlainText(FULL_TEXT, DEFAULT_FOOTER.nl),
+  partialCancellation: stepFromPlainText(PARTIAL_TEXT, DEFAULT_FOOTER.nl),
+};
+
+/** The Dutch-only shape this flow was first saved in. */
+const legacyStepSchema = z
+  .object({
+    enabled: z.boolean(),
+    subject: z.string(),
+    heading: z.string(),
+    intro: z.string(),
+    body: z.string(),
+    footer: z.string().optional().default(""),
+  })
+  .passthrough();
+
+const legacyConfigSchema = z.object({
+  isActive: z.boolean(),
+  fullCancellation: legacyStepSchema,
+  partialCancellation: legacyStepSchema,
+}).passthrough();
+
+/**
+ * Lifts a Dutch-only step onto the canvas shape: the admin's own Dutch text
+ * is kept word for word, English and French fall back to the translated
+ * defaults so the mail is never sent in the wrong language.
+ */
+function migrateLegacyStep(
+  legacy: z.infer<typeof legacyStepSchema>,
+  fallback: Record<Locale, PlainStepText>
+): CancellationStepConfig {
+  const text: Record<Locale, PlainStepText> = {
+    nl: {
+      subject: legacy.subject,
+      heading: legacy.heading,
+      intro: legacy.intro,
+      body: legacy.body,
+    },
+    en: fallback.en,
+    fr: fallback.fr,
+  };
+  const step = stepFromPlainText(text, legacy.footer.trim() || DEFAULT_FOOTER.nl);
+  return { ...step, enabled: legacy.enabled };
+}
+
 export function parseCancellationFlowConfig(raw: string | null | undefined): CancellationFlowConfig {
   if (!raw?.trim()) return DEFAULT_CANCELLATION_FLOW;
+  let parsedJson: unknown;
   try {
-    const parsed = cancellationFlowConfigSchema.safeParse(JSON.parse(raw));
-    return parsed.success ? parsed.data : DEFAULT_CANCELLATION_FLOW;
+    parsedJson = JSON.parse(raw);
   } catch {
     return DEFAULT_CANCELLATION_FLOW;
   }
+
+  const current = cancellationFlowConfigSchema.safeParse(parsedJson);
+  if (current.success) return current.data;
+
+  const legacy = legacyConfigSchema.safeParse(parsedJson);
+  if (legacy.success) {
+    return {
+      isActive: legacy.data.isActive,
+      logoUrl: null,
+      fullCancellation: migrateLegacyStep(legacy.data.fullCancellation, FULL_TEXT),
+      partialCancellation: migrateLegacyStep(legacy.data.partialCancellation, PARTIAL_TEXT),
+    };
+  }
+
+  return DEFAULT_CANCELLATION_FLOW;
 }
 
 export function determineCancellationEmailKind(input: {
@@ -89,6 +289,10 @@ export type CancellationEmailContext = {
   refundAmountCents: number | null;
   reason?: string | null;
   cancelledItems?: ReadonlyArray<CancelledItemSummary>;
+  /** The language of the order; decides which translation is sent. */
+  locale?: Locale;
+  /** Where "view your order" links to, when the canvas has a button. */
+  orderUrl?: string;
 };
 
 function escapeHtml(value: string): string {
@@ -100,13 +304,17 @@ function escapeHtml(value: string): string {
     .replaceAll("'", "&#39;");
 }
 
-function substituteTokens(template: string, tokens: Record<string, string>): string {
-  let output = template;
-  for (const [key, value] of Object.entries(tokens)) {
-    output = output.replaceAll(`{{${key}}}`, value);
-  }
-  return output;
-}
+const ITEMS_HEADING: Record<Locale, string> = {
+  nl: "Geannuleerde artikelen",
+  en: "Cancelled items",
+  fr: "Articles annulés",
+};
+
+const REFUND_LABEL: Record<Locale, string> = {
+  nl: "Terugbetaling",
+  en: "Refund",
+  fr: "Remboursement",
+};
 
 export function renderCancellationEmail(
   config: CancellationFlowConfig,
@@ -117,18 +325,21 @@ export function renderCancellationEmail(
   const step = kind === "full" ? config.fullCancellation : config.partialCancellation;
   if (!step.enabled) return null;
 
+  const locale: Locale = context.locale ?? "nl";
+  const content = step.locales[locale] ?? step.locales.nl;
+
   const formattedRefund =
     context.refundAmountCents !== null && context.refundAmountCents > 0
-      ? formatPrice(context.refundAmountCents, "nl")
-      : "€ 0,00";
+      ? formatPrice(context.refundAmountCents, locale)
+      : formatPrice(0, locale);
   const trimmedReason = context.reason?.trim() ?? "";
-  const reasonLine = trimmedReason ? ` Reden: ${trimmedReason}.` : "";
+  const reasonLine = trimmedReason ? ` ${reasonSentence(locale, trimmedReason)}` : "";
   const items = context.cancelledItems ?? [];
   const cancelledItemsText =
     items.length > 0 ? items.map((item) => `${item.quantity}x ${item.name}`).join(", ") : "";
 
   const tokens: Record<string, string> = {
-    customerName: context.customerName.trim() || "klant",
+    customerName: context.customerName.trim() || fallbackCustomerName(locale),
     orderNumber: context.orderNumber,
     refundAmount: formattedRefund,
     reason: trimmedReason,
@@ -136,16 +347,10 @@ export function renderCancellationEmail(
     cancelledItems: cancelledItemsText,
   };
 
-  const subject = substituteTokens(step.subject, tokens).trim();
-  const heading = substituteTokens(step.heading, tokens).trim();
-  const intro = substituteTokens(step.intro, tokens).trim();
-  const body = substituteTokens(step.body, tokens).trim();
-  const footer = substituteTokens(step.footer, tokens).trim();
-
   const itemsHtml =
     items.length > 0
       ? `<div style="margin:18px 0;padding:14px 16px;background:#faf7f2;border:1px solid #e7dfd2;border-radius:8px;">
-          <p style="margin:0 0 8px;font-weight:700;color:#2b2118;font-size:14px;">Geannuleerde artikelen</p>
+          <p style="margin:0 0 8px;font-weight:700;color:#2b2118;font-size:14px;">${escapeHtml(ITEMS_HEADING[locale])}</p>
           <ul style="margin:0;padding-left:18px;color:#3f3328;font-size:14px;line-height:1.6;">
             ${items
               .map(
@@ -159,42 +364,48 @@ export function renderCancellationEmail(
 
   const refundHtml =
     context.refundAmountCents !== null && context.refundAmountCents > 0
-      ? `<p style="margin:0 0 16px;font-size:15px;color:#2b2118;"><strong>Terugbetaling:</strong> ${escapeHtml(formattedRefund)}</p>`
+      ? `<p style="margin:0 0 16px;font-size:15px;color:#2b2118;"><strong>${escapeHtml(REFUND_LABEL[locale])}:</strong> ${escapeHtml(formattedRefund)}</p>`
       : "";
 
-  const html = `<!doctype html>
-<html lang="nl">
-<body style="margin:0;padding:24px;background:#f7f4ee;font-family:Arial,Helvetica,sans-serif;color:#2b2118;">
-  <div style="max-width:600px;margin:0 auto;background:#ffffff;border:1px solid #e7dfd2;border-radius:12px;padding:28px;">
-    <p style="margin:0 0 8px;font-size:12px;letter-spacing:0.08em;text-transform:uppercase;color:#8a6d3b;font-weight:700;">De Notenman</p>
-    <h1 style="margin:0 0 16px;font-size:22px;line-height:1.3;color:#2b2118;">${escapeHtml(heading)}</h1>
-    <p style="margin:0 0 14px;font-size:15px;line-height:1.6;color:#3f3328;">${escapeHtml(intro)}</p>
-    ${itemsHtml}
-    ${refundHtml}
-    <p style="margin:0 0 16px;font-size:15px;line-height:1.6;color:#3f3328;">${escapeHtml(body)}</p>
-    ${footer ? `<hr style="border:none;border-top:1px solid #e7dfd2;margin:20px 0;" /><p style="margin:0;font-size:13px;line-height:1.5;color:#6e6256;">${escapeHtml(footer)}</p>` : ""}
-  </div>
-</body>
-</html>`;
+  const rendered = renderGenericFlowEmail({
+    locale,
+    content: {
+      subject: content.subject,
+      previewText: content.previewText || content.heading,
+      heading: content.heading,
+      body: content.body,
+      buttonLabel: content.blockText[blockTextKey("button")] ?? "",
+    },
+    canvas: step.canvas,
+    blockText: content.blockText,
+    design: step.design,
+    logoUrl: config.logoUrl,
+    tokens,
+    actionUrl: context.orderUrl ?? "",
+    extraHtml: `${itemsHtml}${refundHtml}`,
+    extraText: [
+      ...(items.length > 0
+        ? [`${ITEMS_HEADING[locale]}:`, ...items.map((item) => `- ${item.quantity}x ${item.name}`)]
+        : []),
+      ...(context.refundAmountCents !== null && context.refundAmountCents > 0
+        ? [`${REFUND_LABEL[locale]}: ${formattedRefund}`]
+        : []),
+    ],
+    footerText: DEFAULT_FOOTER[locale],
+    textBlockKeys: CANCELLATION_TEXT_BLOCK_KEYS,
+  });
 
-  const textParts = [
-    heading,
-    "",
-    intro,
-    ...(items.length > 0
-      ? ["", "Geannuleerde artikelen:", ...items.map((item) => `- ${item.quantity}x ${item.name}`)]
-      : []),
-    ...(context.refundAmountCents !== null && context.refundAmountCents > 0
-      ? ["", `Terugbetaling: ${formattedRefund}`]
-      : []),
-    "",
-    body,
-    ...(footer ? ["", footer] : []),
-  ];
+  return { subject: rendered.subject, html: rendered.html, text: rendered.text };
+}
 
-  return {
-    subject,
-    html,
-    text: textParts.join("\n"),
-  };
+function reasonSentence(locale: Locale, reason: string): string {
+  if (locale === "en") return `Reason: ${reason}.`;
+  if (locale === "fr") return `Motif : ${reason}.`;
+  return `Reden: ${reason}.`;
+}
+
+function fallbackCustomerName(locale: Locale): string {
+  if (locale === "en") return "customer";
+  if (locale === "fr") return "client";
+  return "klant";
 }

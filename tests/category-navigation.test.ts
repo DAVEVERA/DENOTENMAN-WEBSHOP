@@ -127,6 +127,7 @@ test("locks the storefront root order and requested parent relations", () => {
     "snacks-zoutjes",
     "bakproducten",
     "honing-natuurvoeding",
+    "cadeaus",
   ]);
   assert.deepEqual(storefrontMenuParentSlug, {
     "gedroogd-fruit": null,

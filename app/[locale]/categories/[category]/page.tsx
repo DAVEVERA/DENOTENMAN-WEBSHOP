@@ -6,7 +6,7 @@ import { getCategory, getCategorySlugs } from "@/lib/queries";
 import { getAlternates } from "@/lib/alternates";
 import { BASE_URL, categories as categoriesPath, category as categoryPath, home } from "@/lib/routes";
 import { resolveFrenchCategorySlug } from "@/lib/french-category-redirects";
-import { buildBreadcrumbStructuredData } from "@/lib/structured-data";
+import { buildBreadcrumbStructuredData, buildFaqStructuredData } from "@/lib/structured-data";
 import { buildMetadata } from "@/lib/seo/metadata";
 import { Container } from "@/components/ui/Container";
 import { ProductCard } from "@/components/product/ProductCard";
@@ -14,6 +14,7 @@ import nl from "@/dictionaries/nl.json";
 import en from "@/dictionaries/en.json";
 import fr from "@/dictionaries/fr.json";
 import { JsonLd } from "@/components/seo/JsonLd";
+import { CategoryFaqAccordion } from "@/components/category/CategoryFaqAccordion";
 
 const dictionaries = { nl, en, fr };
 
@@ -135,10 +136,21 @@ export default async function CategoryPage({
     { name: copy.categoriesLabel, path: categoriesPath(locale) },
     { name: data.name, path: categoryPath(locale, data.slug) },
   ]);
+  // Only the first page carries the editorial text and the FAQ: page 2 and up
+  // are the same collection, and repeating FAQPage markup across them would
+  // duplicate the questions for search engines.
+  const showsPageContent = page === 1;
+  const faqStructuredData =
+    showsPageContent && data.faqs.length > 0
+      ? buildFaqStructuredData(
+          data.faqs.map((faq) => ({ question: faq.question, answer: faq.answerText }))
+        )
+      : null;
 
   return (
     <Container className="py-10">
       <JsonLd data={breadcrumbStructuredData} />
+      {faqStructuredData ? <JsonLd data={faqStructuredData} /> : null}
       <nav aria-label="Breadcrumb" className="mb-5 flex flex-wrap items-center gap-2 text-body-sm text-muted">
         <Link href={home(locale)} className="inline-flex min-h-11 items-center hover:text-text hover:underline">
           {copy.homeLabel}
@@ -204,6 +216,13 @@ export default async function CategoryPage({
           })}
         </nav>
       ) : null}
+      {showsPageContent && data.bodyHtml ? (
+        <div
+          className="product-rich-text mt-12 max-w-3xl"
+          dangerouslySetInnerHTML={{ __html: data.bodyHtml }}
+        />
+      ) : null}
+      {showsPageContent ? <CategoryFaqAccordion items={data.faqs} locale={locale} /> : null}
     </Container>
   );
 }

@@ -238,6 +238,7 @@ model Category {
 
   translations      CategoryTranslation[]
   productCategories ProductCategory[]
+  faqs              CategoryFaq[]
 
   @@index([parentId])
 }
@@ -250,9 +251,39 @@ model CategoryTranslation {
   name        String
   slug        String
   description String?
+  /// The editorial body of the category page, as rich text from the admin.
+  bodyHtml    String?  @db.Text
 
   @@unique([categoryId, locale])
   @@unique([locale, slug])
+}
+
+/// A question on a category page. Every category - main categories included -
+/// can carry its own set; the storefront renders them as an accordion plus
+/// FAQPage structured data.
+model CategoryFaq {
+  id         String   @id @default(cuid())
+  categoryId String
+  category   Category @relation(fields: [categoryId], references: [id], onDelete: Cascade)
+  sortOrder  Int      @default(0)
+  isActive   Boolean  @default(true)
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  translations CategoryFaqTranslation[]
+
+  @@index([categoryId, isActive, sortOrder])
+}
+
+model CategoryFaqTranslation {
+  id         String      @id @default(cuid())
+  faqId      String
+  faq        CategoryFaq @relation(fields: [faqId], references: [id], onDelete: Cascade)
+  locale     Locale
+  question   String
+  answerHtml String      @db.Text
+
+  @@unique([faqId, locale])
 }
 
 model Product {
